@@ -2,6 +2,7 @@ import math
 import os
 import sys
 import threading
+import time
 import wave
 import av
 import numpy as np
@@ -709,6 +710,48 @@ class Deck:
             return out
 
 
+class _NullStream:
+    """Stand-in for sd.OutputStream when no sound card can be opened: calls the
+    audio callback in real time and discards the output (decks, recording and
+    the UI keep working)."""
+
+    class _Status:
+        output_underflow = False
+
+    def __init__(self, block_frames: int, callback):
+        self.block_frames = block_frames
+        self.callback = callback
+        self.latency = block_frames / SAMPLE_RATE
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def start(self):
+        self._stop.clear()
+        self._thread = threading.Thread(target=self._run, name="null-audio", daemon=True)
+        self._thread.start()
+
+    def _run(self):
+        buf = np.zeros((self.block_frames, 2), dtype=np.float32)
+        period = self.block_frames / SAMPLE_RATE
+        nxt = time.perf_counter()
+        while not self._stop.is_set():
+            self.callback(buf, self.block_frames, None, self._Status())
+            nxt += period
+            delay = nxt - time.perf_counter()
+            if delay > 0:
+                self._stop.wait(delay)
+            else:
+                nxt = time.perf_counter()  # fell behind: resync instead of bursting
+
+    def stop(self):
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(timeout=1.0)
+
+    def close(self):
+        pass
+
+
 class _Ring:
     """Lock-protected stereo FIFO between the master and pre-listen card callbacks.
 
@@ -900,6 +943,11 @@ class AudioEngine(QObject):
             exclusive, self.wasapi_exclusive = self.wasapi_exclusive, False
             try:
                 self._stream = self._open_stream(None, self._callback)
+            except Exception as e2:
+                # No usable sound card at all (unplugged USB card, CI server...): keep the
+                # app working on a silent real-time clock instead of crashing at startup
+                self.last_error = f"No sound card: {e2}"
+                self._stream = _NullStream(self.block_frames, self._callback)
             finally:
                 self.wasapi_exclusive = exclusive
         if self.card_mode == "2cards":

@@ -32,7 +32,7 @@ if (-not (Test-Path $Py)) {
     Step "Creating build virtualenv (.venv-build)"
     & python -m venv (Join-Path $Root ".venv-build")
     & $Py -m pip install -q --upgrade pip
-    & $Py -m pip install -q -r (Join-Path $Root "requirements.txt") pyinstaller pillow
+    & $Py -m pip install -q -r (Join-Path $PSScriptRoot "requirements-build.txt")  # pinned, reproducible builds
     if ($LASTEXITCODE -ne 0) { throw "pip install failed" }
 }
 

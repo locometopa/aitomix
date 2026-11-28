@@ -61,13 +61,22 @@ silenciosa), `/DIR="C:\ruta"`.
 
 ## Publicar una actualización
 
-1. Sube `__version__` en `app/version.py` (por ejemplo `1.0.1`).
-2. Pon en `UPDATE_REPO` el repositorio público de GitHub (`usuario/repositorio`).
-3. Compila y publica la release:
+Un solo comando sube la versión (1.0.0 → 1.0.1), hace commit de todo y lo sube a GitHub:
 
-   ```powershell
-   powershell -ExecutionPolicy Bypass -File installer\build.ps1 -Publish -Notes "Qué cambia"
-   ```
+```powershell
+powershell -ExecutionPolicy Bypass -File installer\release.ps1 "Qué cambia"
+```
+
+(`-Part minor` o `-Part major` para 1.1.0 / 2.0.0.) GitHub Actions
+(`.github/workflows/release.yml`) detecta el cambio de versión, compila el instalador en
+Windows, pasa el autotest y las pruebas, y publica la release con las notas generadas a
+partir de los commits. Tarda unos 10 minutos.
+
+Desde la pestaña *Actions → Release → Run workflow* se puede compilar y probar sin
+publicar; el instalador queda como artefacto descargable.
+
+Publicar a mano desde este PC sigue siendo posible:
+`installer\build.ps1 -Publish -Notes "Qué cambia"`.
 
 Las copias instaladas comprueban la última release al arrancar (y desde
 *Opciones → Buscar actualizaciones...*). Si hay una versión nueva, la descargan, verifican su
