@@ -6,17 +6,12 @@
   The version comes from app\version.py (__version__). Output:
     dist\installer\AITOMIX-Setup-<version>.exe
     dist\installer\AITOMIX-Setup-<version>.exe.sha256
-
-  -Publish also creates the GitHub Release v<version> (needs `gh` logged in and
-  UPDATE_REPO set in app\version.py); installed copies will then offer the update.
+  Normally run through compilar.bat, which asks for the version first.
 
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File installer\build.ps1
-  powershell -ExecutionPolicy Bypass -File installer\build.ps1 -Publish -Notes "Fixes the cue button"
 #>
 param(
-    [switch]$Publish,
-    [string]$Notes = "",
     [switch]$SkipSelfTest
 )
 $ErrorActionPreference = "Stop"
@@ -38,7 +33,6 @@ if (-not (Test-Path $Py)) {
 
 # --- version -----------------------------------------------------------------
 $Version = (& $Py -c "import sys; sys.path.insert(0, 'app'); import version; print(version.__version__)").Trim()
-$Repo = (& $Py -c "import sys; sys.path.insert(0, 'app'); import version; print(version.UPDATE_REPO)").Trim()
 if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid version '$Version' in app\version.py" }
 Step "AITOMIX $Version"
 
@@ -101,12 +95,3 @@ $hash = (Get-FileHash -Algorithm SHA256 $Setup).Hash.ToLower()
 $mb = [math]::Round((Get-Item $Setup).Length / 1MB, 1)
 Step "Done: $Setup ($mb MB)"
 Write-Host "    SHA-256 $hash"
-
-# --- publish -----------------------------------------------------------------
-if ($Publish) {
-    if (-not $Repo) { throw "Set UPDATE_REPO = 'owner/name' in app\version.py before publishing" }
-    Step "GitHub Release v$Version on $Repo"
-    if (-not $Notes) { $Notes = "AITOMIX $Version" }
-    & gh release create "v$Version" $Setup "$Setup.sha256" --repo $Repo --title "AITOMIX $Version" --notes $Notes
-    if ($LASTEXITCODE -ne 0) { throw "gh release create failed" }
-}

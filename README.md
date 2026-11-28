@@ -40,45 +40,26 @@ pero sin sonar.
 
 ## Generar el instalador
 
-Requisitos: Python 3.12 e [Inno Setup 6](https://jrsoftware.org/isinfo.php)
-(`winget install JRSoftware.InnoSetup`).
-
-```powershell
-powershell -ExecutionPolicy Bypass -File installer\build.ps1
-```
-
-Crea un entorno virtual limpio (`.venv-build`), empaqueta con PyInstaller, ejecuta
-`AITOMIX.exe --selftest` sobre el resultado y genera:
+Doble clic en **`compilar.bat`**: pregunta la versión (Enter = la misma; escribe otra, p. ej.
+`1.0.1`, para subirla), la guarda en `app/version.py` y genera:
 
 ```
 dist\installer\AITOMIX-Setup-<versión>.exe
-dist\installer\AITOMIX-Setup-<versión>.exe.sha256
 ```
 
-El instalador es por usuario (no pide administrador). Opciones útiles en línea de comandos:
-`/VERYSILENT` (sin ventanas), `/NOLAUNCH` (no abrir la app al terminar una instalación
-silenciosa), `/DIR="C:\ruta"`.
+Por dentro crea un entorno virtual limpio (`.venv-build`), empaqueta con PyInstaller,
+ejecuta `AITOMIX.exe --selftest` y construye el instalador con
+[Inno Setup 6](https://jrsoftware.org/isinfo.php) (`winget install JRSoftware.InnoSetup`).
 
-## Publicar una actualización
+Para instalar o actualizar, ejecuta el `.exe` generado: una versión nueva se instala encima
+de la anterior y conserva los ajustes. Es por usuario (no pide administrador). Opciones en
+línea de comandos: `/VERYSILENT` (sin ventanas), `/NOLAUNCH` (no abrir la app tras una
+instalación silenciosa), `/DIR="C:\ruta"`.
 
-Un solo comando sube la versión (1.0.0 → 1.0.1), hace commit de todo y lo sube a GitHub:
+## Control de versiones
 
-```powershell
-powershell -ExecutionPolicy Bypass -File installer\release.ps1 "Qué cambia"
-```
+El código está en GitHub: https://github.com/locometopa/aitomix (`git commit` / `git push`
+como cualquier proyecto). `dist/` y `.venv-build/` no se suben.
 
-(`-Part minor` o `-Part major` para 1.1.0 / 2.0.0.) GitHub Actions
-(`.github/workflows/release.yml`) detecta el cambio de versión, compila el instalador en
-Windows, pasa el autotest y las pruebas, y publica la release con las notas generadas a
-partir de los commits. Tarda unos 10 minutos.
-
-Desde la pestaña *Actions → Release → Run workflow* se puede compilar y probar sin
-publicar; el instalador queda como artefacto descargable.
-
-Publicar a mano desde este PC sigue siendo posible:
-`installer\build.ps1 -Publish -Notes "Qué cambia"`.
-
-Las copias instaladas comprueban la última release al arrancar (y desde
-*Opciones → Buscar actualizaciones...*). Si hay una versión nueva, la descargan, verifican su
-SHA-256 y la instalan encima en silencio; AITOMIX se cierra y vuelve a abrirse conservando
-los ajustes. Una release sin el fichero `.sha256` se ignora.
+La app incluye un comprobador de actualizaciones por GitHub Releases (`app/updater.py`)
+que está **desactivado** (`UPDATE_REPO = ""` en `app/version.py`).

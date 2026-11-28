@@ -40,7 +40,7 @@ from PySide6.QtWidgets import (
 
 from audio_engine import list_output_devices, decode_audio_file, detect_bpm
 from paths import user_data_dir
-from version import APP_NAME, __version__
+from version import APP_NAME, UPDATE_REPO, __version__
 from shortcuts import ShortcutConfigDialog
 
 AUDIO_EXTS = (".mp3", ".wav", ".wma", ".flac", ".ogg", ".m4a")
@@ -1859,7 +1859,7 @@ class AtomixBrowserPanels(QStackedWidget):
             ("history", "History", "Historial...", None, self._save_history_dialog, "History"),
             ("website", "WebSite", "Página Web...", None, lambda: webbrowser.open("https://www.virtualdj.com"), "WebSite"),
             ("language", None, "Language", lambda: (None, f": {self.lang.lang_name}"), self._cyc_language, None),
-            ("updates", None, "Updates...", None, self.check_updates_requested.emit, None),
+            *([("updates", None, "Updates...", None, self.check_updates_requested.emit, None)] if UPDATE_REPO else []),
         ]
 
         self._opt_rows: dict[str, ClickableOptionRow] = {}
