@@ -47,6 +47,11 @@ Doble clic en **`compilar.bat`**: pregunta la versión (Enter = la misma; escrib
 dist\installer\AITOMIX-Setup-<versión>.exe
 ```
 
+**`vigilar.bat`** lo hace solo: déjalo abierto y, cada vez que guardes cambios en `app\` o
+`assets\`, espera a que termines de guardar (8 s sin cambios), genera el instalador de la
+versión actual y avisa con un pitido (un pitido grave si falla). Si cambias algo mientras
+compila, vuelve a compilar al terminar. Tarda unos 3 minutos por compilación.
+
 Por dentro crea un entorno virtual limpio (`.venv-build`), empaqueta con PyInstaller,
 ejecuta `AITOMIX.exe --selftest` y construye el instalador con
 [Inno Setup 6](https://jrsoftware.org/isinfo.php) (`winget install JRSoftware.InnoSetup`).
