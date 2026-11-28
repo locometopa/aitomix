@@ -6,9 +6,14 @@ import random
 import shutil
 import threading
 import webbrowser
-from PySide6.QtCore import Qt, Signal, QObject, QMimeData, QUrl, QTimer, QVariantAnimation, QEasingCurve
-from PySide6.QtGui import QDrag, QImage, QPixmap, QColor, QPainter, QIcon
+import time
+from PySide6.QtCore import (Qt, Signal, QObject, QMimeData, QUrl, QTimer, QVariantAnimation, QEasingCurve,
+                            QFileInfo, QStandardPaths, QSize)
+from PySide6.QtGui import QDrag, QImage, QPixmap, QColor, QPainter, QIcon, QDesktopServices
 from PySide6.QtWidgets import (
+    QFileIconProvider,
+    QGroupBox,
+    QProgressBar,
     QToolTip,
     QGridLayout,
     QSlider,
@@ -45,6 +50,82 @@ from shortcuts import ShortcutConfigDialog
 
 AUDIO_EXTS = (".mp3", ".wav", ".wma", ".flac", ".ogg", ".m4a")
 CHROMA_RGB = (140, 98, 57)
+LIST_FONT = "Segoe UI"  # font of the track lists and the folder tree (clearer than the skin's Tahoma)
+
+# ---------- Windows shell helpers (folder tree, disk scan) ----------
+
+DRIVE_REMOVABLE, DRIVE_FIXED, DRIVE_REMOTE, DRIVE_CDROM = 2, 3, 4, 5
+
+
+def shell_display_name(path: str) -> str:
+    """Name Explorer shows for a path ('Música', 'Disco local (C:)'...); basename as fallback."""
+    if os.name == "nt":
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            class SHFILEINFOW(ctypes.Structure):
+                _fields_ = [("hIcon", wintypes.HANDLE), ("iIcon", ctypes.c_int), ("dwAttributes", wintypes.DWORD),
+                            ("szDisplayName", ctypes.c_wchar * 260), ("szTypeName", ctypes.c_wchar * 80)]
+
+            info = SHFILEINFOW()
+            if ctypes.windll.shell32.SHGetFileInfoW(path, 0, ctypes.byref(info), ctypes.sizeof(info), 0x200):
+                if info.szDisplayName:
+                    return info.szDisplayName
+        except (OSError, AttributeError):
+            pass
+    return os.path.basename(os.path.normpath(path)) or path
+
+
+def list_drives() -> list[tuple[str, str, int]]:
+    """Ready drives as [(root, display name, drive type)], like Explorer's 'My Computer'."""
+    if os.name != "nt":
+        return [("/", "/", DRIVE_FIXED)]
+    import ctypes
+    import string
+    k32 = ctypes.windll.kernel32
+    out = []
+    mask = k32.GetLogicalDrives()
+    old_mode = k32.SetErrorMode(1)  # SEM_FAILCRITICALERRORS: no "insert a disk" pop-ups for empty readers
+    try:
+        for i, letter in enumerate(string.ascii_uppercase):
+            if not mask & (1 << i):
+                continue
+            root = f"{letter}:\\"
+            dtype = k32.GetDriveTypeW(root)
+            if not k32.GetVolumeInformationW(root, None, 0, None, None, None, None, 0):
+                continue  # not ready (empty card reader / CD drive, disconnected share)
+            out.append((root, shell_display_name(root), dtype))
+    finally:
+        k32.SetErrorMode(old_mode)
+    return out
+
+
+def _is_hidden_entry(entry: os.DirEntry) -> bool:
+    if entry.name.startswith(".") or entry.name.startswith("$"):
+        return True
+    try:
+        return bool(getattr(entry.stat(follow_symlinks=False), "st_file_attributes", 0) & 0x6)  # hidden | system
+    except OSError:
+        return True
+
+
+def list_subfolders(path: str) -> list[tuple[str, str]]:
+    """Visible subfolders of path as [(name, full path)], sorted like Explorer."""
+    try:
+        with os.scandir(path) as it:
+            dirs = [(e.name, e.path) for e in it if e.is_dir(follow_symlinks=False) and not _is_hidden_entry(e)]
+    except OSError:
+        return []
+    return sorted(dirs, key=lambda d: d[0].lower())
+
+
+def has_subfolders(path: str) -> bool:
+    try:
+        with os.scandir(path) as it:
+            return any(e.is_dir(follow_symlinks=False) and not _is_hidden_entry(e) for e in it)
+    except OSError:
+        return False
 
 
 class BpmAnalyzer(QObject):
@@ -430,9 +511,8 @@ _TOOLTIP_KEYS = {
     "Cargar Playlist (.m3u)": ("SubButtons", "Load"),
     "Guardar Playlist (.m3u)": ("SubButtons", "Save"),
     "Bloquear el panel": ("SubButtons", "Lock"),
+    "Seleccionar como carpeta favorita": ("SubButtons", "Favorite"),
     "Escanear Discos Duros": ("SubButtons", "ScanHD"),
-    "Escanear CDs": ("SubButtons", "ScanCD"),
-    "Borrar CDs": ("SubButtons", "DeleteCD"),
     "Iniciar/Parar la grabación": ("SubButtons", "Record"),
     "Partir a otra pista": ("SubButtons", "Cut"),
     "Cargar un sample": ("SubButtons", "LoadSample"),
@@ -446,6 +526,21 @@ _EXTRA_STRINGS = {
     "CheckUpdates": {"Español": "Buscar actualizaciones...", "English": "Check for updates...",
                      "Français": "Rechercher des mises à jour...", "German": "Nach Updates suchen..."},
     "AddPlaylist": {"Español": "Añadir a Playlist", "English": "Add to Playlist", "Français": "Ajouter à la Playlist", "German": "Zur Playlist hinzufügen"},
+    "Favorites": {"Español": "Favoritos", "English": "Favorites", "Français": "Favoris", "German": "Favoriten"},
+    "Desktop": {"Español": "Escritorio", "English": "Desktop", "Français": "Bureau", "German": "Desktop"},
+    "MyPC": {"Español": "Mi PC", "English": "My Computer", "Français": "Poste de travail", "German": "Arbeitsplatz"},
+    "FavAdded": {"Español": "Añadida a Favoritos", "English": "Added to Favorites",
+                 "Français": "Ajouté aux Favoris", "German": "Zu Favoriten hinzugefügt"},
+    "FavRemoved": {"Español": "Quitada de Favoritos", "English": "Removed from Favorites",
+                   "Français": "Retiré des Favoris", "German": "Aus Favoriten entfernt"},
+    "FavPickFolder": {"Español": "Selecciona primero una carpeta en el árbol", "English": "Select a folder in the tree first",
+                      "Français": "Sélectionnez d'abord un dossier", "German": "Zuerst einen Ordner auswählen"},
+    "FavMenuAdd": {"Español": "Marcar como carpeta favorita", "English": "Set as favorite folder",
+                   "Français": "Marquer comme dossier favori", "German": "Als Favorit merken"},
+    "FavMenuRemove": {"Español": "Quitar de Favoritos", "English": "Remove from Favorites",
+                      "Français": "Retirer des Favoris", "German": "Aus Favoriten entfernen"},
+    "OpenExplorer": {"Español": "Abrir en el Explorador", "English": "Open in Explorer",
+                     "Français": "Ouvrir dans l'Explorateur", "German": "Im Explorer öffnen"},
 }
 
 
@@ -688,33 +783,211 @@ class SkinConfigDialog(QDialog):
         self.accept()
 
 
+# Folders never worth scanning for music (lower-case names)
+_SCAN_SKIP_DIRS = {"windows", "program files", "program files (x86)", "programdata", "appdata",
+                   "system volume information", "recovery", "perflogs", "msocache", "node_modules",
+                   "site-packages", "__pycache__", "windowsapps"}
+
+
+class _ScanSignals(QObject):
+    progress = Signal(str, int)        # folder being scanned, songs found so far
+    finished = Signal(list, bool)      # songs found, cancelled
+
+
+def scan_for_music(roots: list[str], exts: tuple, cancel: threading.Event, on_progress=None) -> list[str]:
+    """Walks roots (skipping system/hidden folders) and returns the audio files with those extensions."""
+    found: list[str] = []
+    last = 0.0
+    stack = list(reversed(roots))
+    while stack and not cancel.is_set():
+        folder = stack.pop()
+        try:
+            with os.scandir(folder) as it:
+                entries = list(it)
+        except OSError:
+            continue
+        subdirs = []
+        for e in entries:
+            try:
+                if e.is_dir(follow_symlinks=False):
+                    if not _is_hidden_entry(e) and e.name.lower() not in _SCAN_SKIP_DIRS:
+                        subdirs.append(e.path)
+                elif e.name.lower().endswith(exts):
+                    found.append(e.path)
+            except OSError:
+                pass
+        stack.extend(sorted(subdirs, key=str.lower, reverse=True))
+        now = time.monotonic()
+        if on_progress and now - last > 0.1:
+            last = now
+            on_progress(folder, len(found))
+    return found
+
+
+def _fmt_int(n: int) -> str:
+    return f"{n:,}".replace(",", ".")  # Spanish thousands separator
+
+
+def _fmt_gb(n: int) -> str:
+    return _fmt_int(round(n / 1024 ** 3)) + " GB"
+
+
 class ScanHDDialog(QDialog):
-    def __init__(self, parent=None):
+    """Scans the chosen drives/folders for songs in the background, with progress and cancel.
+
+    Each finished scan is handed to on_found(list_of_paths); the dialog stays open so
+    another drive can be scanned.
+    """
+
+    FILE_TYPES = [(".mp3", "MP3"), (".wav", "WAV"), (".wma", "WMA"), (".flac", "FLAC"), (".ogg", "OGG"), (".m4a", "M4A")]
+
+    def __init__(self, on_found, lang=None, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Búsqueda automática de ficheros MP3 en el Disco Duro")
-        self.setFixedSize(360, 180)
-        self.chosen_folder = ""
+        self.on_found = on_found
+        w = (lambda k, d: lang.win("ScanHD", k, d)) if lang else (lambda k, d: d)
+        self.setWindowTitle(lang.tooltip("SubButtons", "ScanHD", "Escanear Discos Duros") if lang else "Escanear Discos Duros")
+        self.setMinimumSize(480, 400)
+        self._cancel = threading.Event()
+        self._thread = None
+        self._sig = _ScanSignals(self)
+        self._sig.progress.connect(self._on_progress)
+        self._sig.finished.connect(self._on_finished)
+        icons = QFileIconProvider()
+
         lay = QVBoxLayout(self)
-        lay.addWidget(QLabel("Búsqueda de:"))
-        for lbl in ("Ficheros MP3", "Ficheros WAV", "Ficheros WMA"):
-            c = QCheckBox(lbl)
+        intro = QLabel("Elige dónde buscar canciones. Se saltan las carpetas del sistema "
+                       "(Windows, Archivos de programa...) para ir más rápido.")
+        intro.setWordWrap(True)
+        lay.addWidget(intro)
+
+        box_where = QGroupBox("Dónde buscar")
+        bw = QVBoxLayout(box_where)
+        self.lst = QListWidget()
+        for root, name, dtype in list_drives():
+            if dtype == DRIVE_CDROM:
+                continue
+            label = name
+            try:
+                usage = shutil.disk_usage(root)
+                label += f"  —  {_fmt_gb(usage.free)} libres de {_fmt_gb(usage.total)}"
+            except OSError:
+                pass
+            self._add_place(label, root, icons.icon(QFileInfo(root)), dtype == DRIVE_FIXED)
+        bw.addWidget(self.lst, 1)
+        row = QHBoxLayout()
+        self.b_add = QPushButton("Añadir carpeta...")
+        self.b_add.clicked.connect(self._add_folder)
+        row.addWidget(self.b_add)
+        row.addStretch()
+        bw.addLayout(row)
+        lay.addWidget(box_where, 1)
+
+        box_types = QGroupBox(w("Label1", "Búsqueda de:").rstrip(":").strip() or "Tipos de fichero")
+        bt = QHBoxLayout(box_types)
+        self.type_checks = []
+        for ext, label in self.FILE_TYPES:
+            c = QCheckBox(label)
             c.setChecked(True)
-            lay.addWidget(c)
+            c.setProperty("ext", ext)
+            self.type_checks.append(c)
+            bt.addWidget(c)
+        bt.addStretch()
+        lay.addWidget(box_types)
+
+        self.lbl_status = QLabel("Listo para escanear.")
+        self.lbl_status.setWordWrap(True)
+        self.lbl_status.setMinimumHeight(34)
+        lay.addWidget(self.lbl_status)
+        self.progress = QProgressBar()
+        self.progress.setRange(0, 0)  # busy indicator
+        self.progress.setTextVisible(False)
+        self.progress.setVisible(False)
+        lay.addWidget(self.progress)
+
         btns = QHBoxLayout()
         btns.addStretch()
-        b_ok = QPushButton("Elegir carpeta y escanear...")
-        b_ok.clicked.connect(self._pick)
-        b_cancel = QPushButton("Cancelar")
-        b_cancel.clicked.connect(self.reject)
-        btns.addWidget(b_ok)
-        btns.addWidget(b_cancel)
+        self.b_scan = QPushButton("Escanear")
+        self.b_scan.setDefault(True)
+        self.b_scan.clicked.connect(self._start)
+        self.b_close = QPushButton("Cerrar")
+        self.b_close.clicked.connect(self._close_or_cancel)
+        btns.addWidget(self.b_scan)
+        btns.addWidget(self.b_close)
         lay.addLayout(btns)
 
-    def _pick(self):
-        f = QFileDialog.getExistingDirectory(self, "Seleccionar carpeta a escanear")
+    def _add_place(self, label: str, path: str, icon: QIcon, checked: bool):
+        it = QListWidgetItem(icon, label)
+        it.setData(Qt.ItemDataRole.UserRole, path)
+        it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+        it.setCheckState(Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked)
+        self.lst.addItem(it)
+
+    def _add_folder(self):
+        f = QFileDialog.getExistingDirectory(self, "Añadir carpeta a escanear")
         if f:
-            self.chosen_folder = f
+            f = os.path.normpath(f)
+            self._add_place(f, f, QFileIconProvider().icon(QFileIconProvider.IconType.Folder), True)
+
+    def selected_roots(self) -> list[str]:
+        return [self.lst.item(i).data(Qt.ItemDataRole.UserRole) for i in range(self.lst.count())
+                if self.lst.item(i).checkState() == Qt.CheckState.Checked]
+
+    def selected_exts(self) -> tuple:
+        return tuple(c.property("ext") for c in self.type_checks if c.isChecked())
+
+    def _set_running(self, running: bool):
+        self.b_scan.setEnabled(not running)
+        self.b_add.setEnabled(not running)
+        self.lst.setEnabled(not running)
+        for c in self.type_checks:
+            c.setEnabled(not running)
+        self.progress.setVisible(running)
+        self.b_close.setText("Cancelar" if running else "Cerrar")
+
+    def _start(self):
+        roots, exts = self.selected_roots(), self.selected_exts()
+        if not roots:
+            self.lbl_status.setText("Marca al menos un disco o una carpeta.")
+            return
+        if not exts:
+            self.lbl_status.setText("Marca al menos un tipo de fichero.")
+            return
+        self._cancel.clear()
+        self._set_running(True)
+        self.lbl_status.setText("Buscando...")
+        sig, cancel = self._sig, self._cancel
+
+        def run():
+            found = scan_for_music(roots, exts, cancel, lambda f, n: sig.progress.emit(f, n))
+            sig.finished.emit(found, cancel.is_set())
+
+        self._thread = threading.Thread(target=run, name="ScanHD", daemon=True)
+        self._thread.start()
+
+    def _on_progress(self, folder: str, count: int):
+        fm = self.lbl_status.fontMetrics()
+        shown = fm.elidedText(folder, Qt.TextElideMode.ElideMiddle, max(200, self.lbl_status.width() - 10))
+        self.lbl_status.setText(f"{_fmt_int(count)} canciones encontradas\n{shown}")
+
+    def _on_finished(self, found: list, cancelled: bool):
+        self._thread = None
+        self._set_running(False)
+        new = self.on_found(found) if self.on_found else 0
+        msg = "Escaneo cancelado" if cancelled else "Escaneo terminado"
+        self.lbl_status.setText(f"{msg}: {_fmt_int(len(found))} canciones encontradas, "
+                                f"{_fmt_int(new)} nuevas en la biblioteca.")
+
+    def _close_or_cancel(self):
+        if self._thread is not None:
+            self._cancel.set()
+        else:
             self.accept()
+
+    def reject(self):  # Esc / window close: stop a running scan first
+        self._cancel.set()
+        if self._thread is not None:
+            self._thread.join(2.0)
+        super().reject()
 
 
 # ---------- Smooth Animated Hover-Activated Side Drawers ----------
@@ -840,7 +1113,7 @@ class DraggableTrackTable(QTableWidget):
         self.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.verticalHeader().setVisible(False)
-        self.verticalHeader().setDefaultSectionSize(17)
+        self.verticalHeader().setDefaultSectionSize(20)
         self.setShowGrid(False)
         self.setFrameShape(QTableWidget.Shape.NoFrame)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
@@ -1154,6 +1427,8 @@ class AtomixBrowserPanels(QStackedWidget):
         self.sheet = UISpriteSheet(os.path.join(self.ui_dir, "bmp_198.png"))
 
         self.all_indexed_tracks: list[str] = []
+        self.scanned_tracks: list[str] = []   # songs found by "Escanear Discos Duros" (library.json)
+        self.favorites: list[str] = [os.path.join(assets_dir, "Sample Songs")]
         self.playlist: list[str] = []
         self.history: list[str] = []
         self._amix_btns: list[SpriteButton] = []
@@ -1187,10 +1462,8 @@ class AtomixBrowserPanels(QStackedWidget):
         self._ui_timer.timeout.connect(self._on_tick)
         self._ui_timer.start(90)
 
-        sample_songs = os.path.join(self.assets_dir, "Sample Songs")
-        if os.path.isdir(sample_songs):
-            self._populate_track_table(self.files_table, sample_songs)
-            self._index_folder(sample_songs)
+        self._open_start_folder()
+        self._load_library()
 
         self.apply_scratch_mode()
         self.retranslate()
@@ -1216,8 +1489,13 @@ class AtomixBrowserPanels(QStackedWidget):
                 background: transparent;
                 color: {fg};
                 border: none;
+                font-family: "{LIST_FONT}";
+                font-size: 12px;
                 selection-background-color: {sel};
                 selection-color: #ffffff;
+            }}
+            QTableWidget::item {{
+                padding: 0px 3px;
             }}
             QTreeWidget::item:hover, QTableWidget::item:hover, QListWidget::item:hover {{
                 color: {ov};
@@ -1230,7 +1508,9 @@ class AtomixBrowserPanels(QStackedWidget):
                 color: #B8B8E0;
                 border: 1px solid {sel};
                 padding: 1px 4px;
-                font-weight: normal;
+                font-family: "{LIST_FONT}";
+                font-size: 12px;
+                font-weight: 600;
             }}
             QLineEdit {{
                 background: transparent;
@@ -1335,29 +1615,35 @@ class AtomixBrowserPanels(QStackedWidget):
         self.folder_tree = QTreeWidget()
         self.folder_tree.setHeaderHidden(True)
         self.folder_tree.setFrameShape(QTreeWidget.Shape.NoFrame)
-        self.folder_tree.setIndentation(12)
-        self._populate_folders()
+        self.folder_tree.setIndentation(14)
+        self.folder_tree.setIconSize(QSize(16, 16))
+        self.folder_tree.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.folder_tree.header().setStretchLastSection(False)
+        self.folder_tree.header().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         self.folder_tree.itemClicked.connect(self._on_folder_clicked)
         self.folder_tree.itemExpanded.connect(self._on_folder_expanded)
+        self.folder_tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.folder_tree.customContextMenuRequested.connect(self._on_folder_menu)
+        self._populate_folders()
         fl.addWidget(self.folder_tree, 1)
 
         fbar = QVBoxLayout()
         fbar.setSpacing(4)
-        b_open = SpriteButton(
+        self.btn_favorite = SpriteButton(
             self.sheet.circle_btn(1, 0), self.sheet.circle_btn(1, 1), self.sheet.circle_btn(1, 2),
-            tooltip="Abrir carpeta..."
+            tooltip="Seleccionar como carpeta favorita"
         )
-        b_open.clicked.connect(self._browse_folder)
+        self.btn_favorite.clicked.connect(self._toggle_favorite_selected)
         self.btn_lock_fld = SpriteButton(
             self.sheet.circle_btn(0, 0), self.sheet.circle_btn(0, 1), self.sheet.circle_btn(0, 2),
             pm_sel=self.sheet.circle_btn(12, 0), checkable=True, tooltip="Bloquear el panel"
         )
-        fbar.addWidget(b_open)
+        fbar.addWidget(self.btn_favorite)
         fbar.addStretch()
         fbar.addWidget(self.btn_lock_fld)
         fl.addLayout(fbar)
 
-        self.folders_drawer = SmoothHoverDrawer("left", self.sheet.tab_folders(), self.btn_lock_fld, fld_content, 175)
+        self.folders_drawer = SmoothHoverDrawer("left", self.sheet.tab_folders(), self.btn_lock_fld, fld_content, 230)
         lay.addWidget(self.folders_drawer)
 
         # Center Track Table
@@ -1385,75 +1671,151 @@ class AtomixBrowserPanels(QStackedWidget):
 
         self.addWidget(w)
 
-    def _add_folder_node(self, parent, label: str, path: str) -> QTreeWidgetItem:
+    # ---------- Folder tree: Favoritos / Escritorio / Mi PC (lazy-loaded like Explorer) ----------
+    _ROLE_PATH = Qt.ItemDataRole.UserRole
+    _ROLE_LOADED = Qt.ItemDataRole.UserRole + 1
+    _ROLE_ROOT = Qt.ItemDataRole.UserRole + 2   # "Favorites" / "Desktop" / "MyPC" on the root nodes
+
+    def _add_folder_node(self, parent, label: str, path: str, icon: QIcon | None = None) -> QTreeWidgetItem:
         it = QTreeWidgetItem([label])
-        it.setIcon(0, self.sheet.small_icon_folder())
-        it.setData(0, Qt.ItemDataRole.UserRole, path)
-        it.setData(0, Qt.ItemDataRole.UserRole + 1, False)  # loaded flag
-        # Add dummy child so '+' expander appears if folder has subdirectories
-        try:
-            with os.scandir(path) as entries:
-                if any(e.is_dir(follow_symlinks=False) for e in entries):
-                    it.addChild(QTreeWidgetItem(["..."]))
-        except OSError:
-            pass
+        it.setIcon(0, icon if icon is not None else self.sheet.small_icon_folder())
+        it.setData(0, self._ROLE_PATH, path)
+        it.setData(0, self._ROLE_LOADED, False)
+        it.setToolTip(0, path)
+        if has_subfolders(path):
+            it.addChild(QTreeWidgetItem(["..."]))  # placeholder so the expand arrow shows
         if isinstance(parent, QTreeWidget):
             parent.addTopLevelItem(it)
         else:
             parent.addChild(it)
         return it
 
-    def _populate_folders(self):
-        self.folder_tree.clear()
-        roots = [
-            ("Escritorio", os.path.expanduser("~/Desktop")),
-            ("sample songs", os.path.join(self.assets_dir, "Sample Songs")),
-            ("Samples", os.path.join(self.assets_dir, "Samples")),
-            ("Música", os.path.expanduser("~/Music")),
-            ("Descargas", os.path.expanduser("~/Downloads")),
-        ]
-        # Add available Windows drives (C:\, D:\, etc.)
-        for letter in "CDEFGHIJKLMNOPQRSTUVWXYZ":
-            drv = f"{letter}:\\"
-            if os.path.isdir(drv):
-                roots.append((f"Disco ({letter}:)", drv))
+    def _root_node(self, key: str, icon: QIcon, path: str = "") -> QTreeWidgetItem:
+        it = QTreeWidgetItem([extra_string(self.lang, key)])
+        it.setIcon(0, icon)
+        it.setData(0, self._ROLE_PATH, path)
+        it.setData(0, self._ROLE_LOADED, not path)  # Desktop is lazy-loaded; the others are filled here
+        it.setData(0, self._ROLE_ROOT, key)
+        if path and has_subfolders(path):
+            it.addChild(QTreeWidgetItem(["..."]))
+        self.folder_tree.addTopLevelItem(it)
+        return it
 
-        for label, path in roots:
-            if os.path.isdir(path):
-                self._add_folder_node(self.folder_tree, label, path)
+    def _populate_folders(self):
+        t = self.folder_tree
+        t.clear()
+        icons = QFileIconProvider()
+        SL = QStandardPaths.StandardLocation
+
+        self.fav_root = self._root_node("Favorites", self._favorite_icon())
+        self._fill_favorites()
+
+        desktop = QStandardPaths.writableLocation(SL.DesktopLocation)
+        if desktop and os.path.isdir(desktop):
+            self._root_node("Desktop", icons.icon(QFileIconProvider.IconType.Desktop), os.path.normpath(desktop))
+
+        pc = self._root_node("MyPC", icons.icon(QFileIconProvider.IconType.Computer))
+        for loc in (SL.DocumentsLocation, SL.MusicLocation, SL.MoviesLocation, SL.PicturesLocation,
+                    SL.DownloadLocation):
+            p = QStandardPaths.writableLocation(loc)
+            if p and os.path.isdir(p):
+                p = os.path.normpath(p)
+                self._add_folder_node(pc, shell_display_name(p), p, icons.icon(QFileInfo(p)))
+        for root, name, _dtype in list_drives():
+            self._add_folder_node(pc, name, root, icons.icon(QFileInfo(root)))
+
+        self.fav_root.setExpanded(True)
+        pc.setExpanded(True)
+
+    def _favorite_icon(self) -> QIcon:
+        return QIcon(self.sheet.circle_btn(1, 0).scaled(16, 16, Qt.AspectRatioMode.KeepAspectRatio,
+                                                         Qt.TransformationMode.SmoothTransformation))
+
+    def _fill_favorites(self):
+        root = self.fav_root
+        root.takeChildren()
+        icons = QFileIconProvider()
+        for p in self.favorites:
+            if os.path.isdir(p):
+                self._add_folder_node(root, shell_display_name(p), p, icons.icon(QFileIconProvider.IconType.Folder))
+        root.setHidden(root.childCount() == 0)
+        root.setExpanded(True)
 
     def _on_folder_expanded(self, item: QTreeWidgetItem):
-        if item.data(0, Qt.ItemDataRole.UserRole + 1):
+        if item.data(0, self._ROLE_LOADED):
             return
-        path = item.data(0, Qt.ItemDataRole.UserRole)
-        item.setData(0, Qt.ItemDataRole.UserRole + 1, True)
+        path = item.data(0, self._ROLE_PATH)
+        item.setData(0, self._ROLE_LOADED, True)
         item.takeChildren()
-        if not path or not os.path.isdir(path):
+        if not path:
             return
+        self.setCursor(Qt.CursorShape.WaitCursor)
         try:
-            subdirs = sorted(
-                (e.name, e.path)
-                for e in os.scandir(path)
-                if e.is_dir(follow_symlinks=False) and not e.name.startswith(".")
-            )
-            for name, sub_path in subdirs:
+            for name, sub_path in list_subfolders(path):
                 self._add_folder_node(item, name, sub_path)
-        except OSError:
-            pass
+        finally:
+            self.unsetCursor()
 
     def _on_folder_clicked(self, item: QTreeWidgetItem, col: int):
-        path = item.data(0, Qt.ItemDataRole.UserRole)
+        path = item.data(0, self._ROLE_PATH)
         if path and os.path.isdir(path):
             self._populate_track_table(self.files_table, path)
             self._index_folder(path)
 
-    def _browse_folder(self):
-        folder = QFileDialog.getExistingDirectory(self, "Seleccionar carpeta de música")
-        if folder:
-            it = self._add_folder_node(self.folder_tree, os.path.basename(folder) or folder, folder)
-            self.folder_tree.setCurrentItem(it)
-            self._populate_track_table(self.files_table, folder)
-            self._index_folder(folder)
+    def _selected_folder(self) -> str:
+        it = self.folder_tree.currentItem()
+        path = it.data(0, self._ROLE_PATH) if it is not None else ""
+        return path if path and os.path.isdir(path) else ""
+
+    def is_favorite(self, path: str) -> bool:
+        key = os.path.normcase(os.path.normpath(path))
+        return any(os.path.normcase(os.path.normpath(f)) == key for f in self.favorites)
+
+    def toggle_favorite(self, path: str) -> bool:
+        """Adds path to (or removes it from) the favourite folders; returns True if it is now a favourite."""
+        key = os.path.normcase(os.path.normpath(path))
+        if self.is_favorite(path):
+            self.favorites = [f for f in self.favorites if os.path.normcase(os.path.normpath(f)) != key]
+            now_fav = False
+        else:
+            self.favorites.append(os.path.normpath(path))
+            now_fav = True
+        self._fill_favorites()
+        self.options_changed.emit()
+        return now_fav
+
+    def _toggle_favorite_selected(self):
+        path = self._selected_folder()
+        pos = self.btn_favorite.mapToGlobal(self.btn_favorite.rect().bottomRight())
+        if not path:
+            QToolTip.showText(pos, extra_string(self.lang, "FavPickFolder"), self.btn_favorite)
+            return
+        now_fav = self.toggle_favorite(path)
+        msg = extra_string(self.lang, "FavAdded" if now_fav else "FavRemoved")
+        QToolTip.showText(pos, f"{msg}: {shell_display_name(path)}", self.btn_favorite)
+
+    def _on_folder_menu(self, pos):
+        it = self.folder_tree.itemAt(pos)
+        path = it.data(0, self._ROLE_PATH) if it is not None else ""
+        if not path or not os.path.isdir(path):
+            return
+        self.folder_tree.setCurrentItem(it)
+        menu = QMenu(self)
+        a_fav = menu.addAction(extra_string(self.lang, "FavMenuRemove" if self.is_favorite(path) else "FavMenuAdd"))
+        a_exp = menu.addAction(extra_string(self.lang, "OpenExplorer"))
+        act = menu.exec(self.folder_tree.viewport().mapToGlobal(pos))
+        if act == a_fav:
+            self.toggle_favorite(path)
+        elif act == a_exp:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(path))
+
+    def _open_start_folder(self):
+        """Shows the first favourite folder's songs at start-up (the original opened its favourite folder)."""
+        for p in self.favorites:
+            if os.path.isdir(p):
+                self._populate_track_table(self.files_table, p)
+                self._index_folder(p)
+                return
 
     def _index_folder(self, folder: str):
         existing = set(self.all_indexed_tracks)
@@ -1588,18 +1950,8 @@ class AtomixBrowserPanels(QStackedWidget):
             tooltip="Escanear Discos Duros"
         )
         b_hd.clicked.connect(self._scan_hd_dialog)
-        b_cd = SpriteButton(
-            self.sheet.circle_btn(3, 0), self.sheet.circle_btn(3, 1), self.sheet.circle_btn(3, 2),
-            tooltip="Escanear CDs"
-        )
-        b_del = SpriteButton(
-            self.sheet.circle_btn(4, 0), self.sheet.circle_btn(4, 1), self.sheet.circle_btn(4, 2),
-            tooltip="Borrar CDs"
-        )
         top.addWidget(b_hd)
-        top.addWidget(b_cd)
-        top.addWidget(b_del)
-        top.addSpacing(42)
+        top.addSpacing(12)
 
         self.lbl_search = QLabel(self.lang.get("Others", "Search", "Buscar: "))
         self.lbl_search.setStyleSheet("color: #B8B8E0;")
@@ -1627,22 +1979,62 @@ class AtomixBrowserPanels(QStackedWidget):
         self.addWidget(w)
 
     def _scan_hd_dialog(self):
-        dlg = ScanHDDialog(self)
-        if dlg.exec() and dlg.chosen_folder:
-            existing = set(self.all_indexed_tracks)
-            for root_dir, _, files in os.walk(dlg.chosen_folder):
-                for fn in files:
-                    if fn.lower().endswith(AUDIO_EXTS):
-                        full = os.path.join(root_dir, fn)
-                        if full not in existing:
-                            self.all_indexed_tracks.append(full)
-                            existing.add(full)
-            self._run_search(self.search_edit.text())
+        # Parented to the main window, not to this panel: the panel's skin stylesheet
+        # (transparent backgrounds, light text) would make a normal dialog unreadable.
+        ScanHDDialog(self._add_scanned_tracks, self.lang, self.window()).exec()
+
+    def _add_scanned_tracks(self, paths: list[str]) -> int:
+        """Adds scan results to the library (saved to disk); returns how many were new."""
+        existing = {os.path.normcase(p) for p in self.all_indexed_tracks}
+        new = 0
+        for p in paths:
+            key = os.path.normcase(p)
+            if key not in existing:
+                existing.add(key)
+                self.all_indexed_tracks.append(p)
+                self.scanned_tracks.append(p)
+                new += 1
+        if new:
+            self._save_library()
+        self._run_search(self.search_edit.text())
+        return new
+
+    def _library_file(self) -> str:
+        return os.path.join(user_data_dir(), "library.json")
+
+    def _load_library(self):
+        try:
+            with open(self._library_file(), "r", encoding="utf-8") as f:
+                data = json.load(f)
+        except (OSError, ValueError):
+            return
+        if isinstance(data, list):
+            self.scanned_tracks = [p for p in data if isinstance(p, str)]
+            known = {os.path.normcase(p) for p in self.all_indexed_tracks}
+            for p in self.scanned_tracks:
+                if os.path.normcase(p) not in known:
+                    known.add(os.path.normcase(p))
+                    self.all_indexed_tracks.append(p)
+
+    def _save_library(self):
+        try:
+            tmp = self._library_file() + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(self.scanned_tracks, f, ensure_ascii=False)
+            os.replace(tmp, self._library_file())
+        except OSError:
+            pass
 
     def _run_search(self, query: str):
-        q = query.strip().lower()
-        hits = [p for p in self.all_indexed_tracks if not q or q in os.path.basename(p).lower()]
-        self._fill_table_with_paths(self.search_table, hits[:200], show_path=True)
+        words = query.strip().lower().split()
+        hits = []
+        for p in self.all_indexed_tracks:
+            name = os.path.basename(p).lower()
+            if all(w in name for w in words):
+                hits.append(p)
+                if len(hits) >= 500:
+                    break
+        self._fill_table_with_paths(self.search_table, hits, show_path=True)
 
     # ---------- 2: SAMPLES (Screenshot 3 — 12 vertical mixer strips!) ----------
     def _build_samples_panel(self):
@@ -1978,6 +2370,7 @@ class AtomixBrowserPanels(QStackedWidget):
             "rec_autostart": e.rec_autostart, "rec_autocut": e.rec_autocut, "rec_path": self.rec_path,
             "fx_slots": [c.effect for c in self.fx_cols],
             "playlist": list(self.playlist),
+            "favorites": list(self.favorites),
         }
 
     def apply_settings(self, s: dict):
@@ -2014,6 +2407,13 @@ class AtomixBrowserPanels(QStackedWidget):
         if isinstance(s.get("playlist"), list):
             self.playlist[:] = [p for p in s["playlist"] if isinstance(p, str) and os.path.isfile(p)]
             self._sync_playlist_tables()
+        favs = s.get("favorites")
+        if isinstance(favs, list):
+            old_first = next((p for p in self.favorites if os.path.isdir(p)), None)
+            self.favorites = [p for p in favs if isinstance(p, str) and p]
+            self._fill_favorites()
+            if next((p for p in self.favorites if os.path.isdir(p)), None) != old_first:
+                self._open_start_folder()
         self.apply_scratch_mode()
         self.retranslate()
 
@@ -2049,6 +2449,11 @@ class AtomixBrowserPanels(QStackedWidget):
         for t in pl_tables:
             t.setHorizontalHeaderLabels([col("Title", "Título"), col("Author", "Autor")])
         self.lbl_search.setText(L.get("Others", "Search", "Buscar: "))
+        for i in range(self.folder_tree.topLevelItemCount()):
+            it = self.folder_tree.topLevelItem(i)
+            key = it.data(0, self._ROLE_ROOT)
+            if key:
+                it.setText(0, extra_string(L, key))
         empty = L.get("Others", "Empty", "(Vacío)")
         for strip in self.sample_strips:
             strip.set_empty_text(empty)
