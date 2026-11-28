@@ -1,0 +1,37 @@
+"""Runs every tests/test_*.py from the repo root and summarises PASS/FAIL.
+
+    python tests/run_all.py
+
+Each suite runs in its own process with a throw-away %APPDATA% and a separate
+QSettings key, so your real settings and BPM cache are never touched. The
+suites open the real sound card but keep the output muted.
+"""
+import glob
+import os
+import subprocess
+import sys
+import tempfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+total_pass = total_fail = 0
+failed_suites = []
+for path in sorted(glob.glob(os.path.join(ROOT, "tests", "test_*.py"))):
+    env = dict(os.environ, AITOMIX_TEST_APPDATA=tempfile.mkdtemp(prefix="aitomix_test_"), SP=tempfile.gettempdir())
+    r = subprocess.run([sys.executable, "-u", path], cwd=ROOT, env=env, capture_output=True, text=True,
+                       encoding="utf-8", errors="replace", timeout=600)
+    lines = r.stdout.splitlines()
+    p = sum(1 for ln in lines if ln.startswith("PASS"))
+    f = [ln for ln in lines if ln.startswith("FAIL")]
+    crashed = r.returncode != 0
+    total_pass += p
+    total_fail += len(f) + (1 if crashed else 0)
+    status = "OK " if not f and not crashed else "ERR"
+    print(f"[{status}] {os.path.basename(path)}: {p} PASS, {len(f)} FAIL" + (f" (exit {r.returncode})" if crashed else ""))
+    for ln in f:
+        print("      " + ln)
+    if crashed:
+        print("      " + "\n      ".join(r.stderr.strip().splitlines()[-6:]))
+    if f or crashed:
+        failed_suites.append(path)
+print(f"\nTotal: {total_pass} PASS, {total_fail} FAIL")
+sys.exit(1 if failed_suites else 0)

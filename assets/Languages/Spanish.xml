@@ -1,0 +1,318 @@
+<Language lang="Español" author="Charlie DJ">
+
+  <Columns>
+    <CD>Disco</CD>
+    <Number>Archivos</Number>
+    <Title>Título</Title>
+    <Author>Autor</Author>
+    <Disc>Disco</Disc>
+    <Path>Ruta de Acceso</Path>
+    <Bpm>Bpm</Bpm>
+    <Comment>Comentario</Comment>
+  </Columns>
+
+  <Filters>
+    <m3u>Playlist (*.m3u)\0*.m3u\0</m3u>
+    <SaveFilter>WavFile (*.wav)\0*.wav\0Broadcast Plugin (*.dll)\0*.dll\0</SaveFilter>
+    <txt>Texto (*.txt)\0*.txt\0</txt>
+    <Shortcut>Atajos de teclado (*.scu)\0*.scu\0</Shortcut>
+    <Plugin>Plugins (*.dll)\0*.dll\0</Plugin>
+    <Playlist>Playlist\0*.m3u;*.pls\0</Playlist>
+    <Sample>wav sample (*.wav)\0*.wav\0mp3 sample (*.mp3)\0*.mp3\0</Sample>
+  </Filters>
+
+  <BrowserTitles>
+    <LoadPlaylist>Cargar una Playlist</LoadPlaylist>
+    <SavePlaylist>Guardar una Playlist</SavePlaylist>
+    <SaveWav>Guardar el mix</SaveWav>
+    <LoadShortcut>Cargar lista de Atajos de teclado</LoadShortcut>
+    <SaveShortcut>Guardar lista de Atajos de teclado</SaveShortcut>
+    <LoadWav>Cargar Sample</LoadWav>
+    <LoadPlugin>Cargar Plugin</LoadPlugin>
+    <SaveHistory>Guardar el historial</SaveHistory>
+    <CopyTo>Seleccione donde quiere copiar esta canción</CopyTo>
+    <MoveTo>Seleccione donde quiere mover esta canción</MoveTo>
+  </BrowserTitles>
+
+  <Windows>
+    <Default>
+      <OK>Sí</OK>
+      <Cancel>No</Cancel>
+    </Default>
+    <EditBpm>
+      <Title>BPM</Title>
+      <OK>OK</OK>
+    </EditBpm>
+    <EditComment>
+      <Title>Comentario</Title>
+      <OK>OK</OK>
+    </EditComment>
+    <EditFilename>
+      <Title>Nombre del fichero</Title>
+      <OK>OK</OK>
+    </EditFilename>
+    <ScanHD>
+      <Title>Búsqueda automática de ficheros MP3 en el Disco Duro</Title>
+      <OK>OK</OK>
+      <Label1>Búsqueda de:</Label1>
+      <Label2>Ficheros MP3</Label2>
+      <Label3>Ficheros WAV</Label3>
+      <Label4>Realizar un análisis en profundidad en cada fichero</Label4>
+    </ScanHD>
+    <ScanCD>
+      <Title>Búsqueda automática de ficheros MP3</Title>
+      <OK>Buscar</OK>
+      <Label1>Unidad :</Label1>
+      <Label2>Nombre</Label2>
+    </ScanCD>
+    <DeleteCD>
+      <Title>Borrar un CD</Title>
+      <OK>Borrar</OK>
+    </DeleteCD>
+    <SoundConfig>
+      <Title>Elija su configuración</Title>
+      <OK>OK</OK>
+      <Cancel>Cancelar</Cancel>
+      <Label1>Tarjeta de sonido</Label1>
+      <Label2>Tarjeta de sonido 2</Label2>
+      <Label3>Software 3D</Label3>
+    </SoundConfig>
+    <SkinConfig>
+      <Title>Seleccionar una skin</Title>
+      <OK>OK</OK>
+    </SkinConfig>
+    <VisualEffects>
+      <Title>Plugins visuales</Title>
+      <OK>Iniciar</OK>
+    </VisualEffects>
+    <Serial>
+      <Title>Número de Serie</Title>
+      <Label1>Bienvenido a AtomixMP3\n\nPor favor, introduzca el número de serie proporcionado con su producto.</Label1>
+      <OK>OK</OK>
+    </Serial>
+    <ShortcutConfig>
+      <Title>Atajos de Teclado</Title>
+      <OK>OK</OK>
+      <Label1>Añadir...</Label1>
+      <Label2>Cambiar...</Label2>
+      <Label3>Borrar</Label3>
+      <Label4>Cargar...</Label4>
+      <Label5>Guardar...</Label5>
+    </ShortcutConfig>
+    <ShortcutEdit>
+      <Title>Atajo de teclado</Title>
+      <OK>OK</OK>
+      <Cancel>Cancelar</Cancel>
+      <Label1>Plato por defecto</Label1>
+      <Label2>Plato activo</Label2>
+      <Label3>Plato izquierdo</Label3>
+      <Label4>Plato derecho</Label4>
+    </ShortcutEdit>
+  </Windows>
+
+  <Errors>
+    <StartMessage>Arrastre un fichero\nen el plato\npara cargarlo</StartMessage>
+    <BadMp3Message>ERROR\nen el\nfichero MP3</BadMp3Message>
+    <BadFileMessage>Imposible\nabrir\nel fichero</BadFileMessage>
+    <BadCDMessage>%s\nno está\nen la unidad</BadCDMessage>
+    <Config>¡Configuración inválida! Porfavor elija una combinación válida.</Config>
+    <Explorer>Error en el Explorador de Windows</Explorer>
+    <Desktop>Imposible abrir el Escritorio de Windows</Desktop>
+    <MultiThread>Operación Multi-thread imposible. Debe ejecutar AtomixMP3 desde un sistema operativo multi-thread</MultiThread>
+    <InitGraf>Imposible abrir la pantalla gráfica</InitGraf>
+    <LoadGraf>Imposible abrir los gráficos</LoadGraf>
+    <GDI>Error en el video driver</GDI>
+    <GDIInit>Imposible abrir la pantalla gráfica</GDIInit>
+    <DirectDraw>Error en el controlador de video de DirectX. AtomixMP3 necesita tener instalado DirectX 3.0 o superior</DirectDraw>
+    <DirectSound>Error en el controlador de audio de DirectX</DirectSound>
+    <DirectSoundUsed>La tarjeta de sonido ya está siendo usada por otra aplicación</DirectSoundUsed>
+    <DirectSoundMemory>Error en el driver de la tarjeta de sonido: no hay suficiente memoria</DirectSoundMemory>
+    <WDMError>Ha sido imposible iniciar el driver de sonido WDM. Por favor compruebe que tiene instalado el driver WDM apropiado (y no el VxD) con las opciones de salida cuadrafónicas.\n(Por favor, nótese que Win95 y Win98osr1 no soportan drivers WDM)</WDMError>
+    <Memory>No hay suficiente memoria</Memory>
+    <File>Error en el sistema de ficheros</File>
+    <CreateFile>Error cuando se creaba un fichero</CreateFile>
+    <DataBase>La base de datos interna está corrupta</DataBase>
+    <Skin>Fichero de skin inválido</Skin>
+    <Install>Faltan ficheros.\nPorfavor reinstale AtomixMP3 desde el CD original</Install>
+    <ReportError>¡Ocurrió un error fatal!\nLa música se va a parar y el programa se cerrará tan pronto como aprete el botón OK\n\nPorfavor informe de este error número: %x:%x, por correo electrónico a service@atomixmp3.com</ReportError>
+  </Errors>
+
+  <Others>
+    <NoHDSelected>Seleccione los Discos Duros que quiera escanear</NoHDSelected>
+    <DupCD>Este CD ya existe en la base de datos. ¿Quiere reemplazar su contenido?</DupCD>
+    <ScanHD>¿Quiere que AtomixMP3 escanee los MP3s de su Disco Duro?</ScanHD>
+    <QueryClose>¡La música está todavía sonando!\n¿Está seguro que quiere cerrar AtomixMP3?</QueryClose>
+    <Security>Una canción está sonando en este plato.\n¿Está seguro que quiere pararla?</Security>
+    <MultiInstance>Es necesario activar la opción Multi-Instancia en el panel de opciones de atomixmp3 si se desean abrir varias ventanas de AtomixMP3 a la vez</MultiInstance>
+    <DemoLimit1>Esta opción está disponible sólamente en la versión registrada.\nPorfavor visite nuestro website http://www.atomixmp3.com/ para adquirir la versión completa.</DemoLimit1>
+    <DemoLimit2>Ésta es sólamente una versión de demostración de AtomixMP3.\nPorfavor visite nuestro website http://www.atomixmp3.com/ para adquirir la versión completa.</DemoLimit2>
+    <Search>Buscar: </Search>
+    <Empty>(Vacío)</Empty>
+    <SaveMsg>Guardando Archivo WAV\nNombre del Archivo: %s\nTiempo Grabado: %i:%.2i:%.2i\nTamaño del Archivo: %.1f MB\n\nTiempo Total Grabado: %i:%.2i:%.2i\nTamaño Total del Archivo: %.1f MB</SaveMsg>
+    <SaveMsgErr>** Error en el Archivo **</SaveMsgErr>
+    <SaveMsgWait>Guardando los Archivos WAV\nNombre del Archivo: %s\n\n** Auto Comienzo cuando se active Play **</SaveMsgWait>
+    <BroadcastMsg>Broadcasting\nTiempo Total: %i:%.2i:%.2i</BroadcastMsg>
+    <BroadcastMsgErr>** Error en el Plugin **</BroadcastMsgErr>
+    <BroadcastMsgWait>Broadcasting\n** Auto Comienzo cuando se active Play **</BroadcastMsgWait>
+  </Others>
+
+  <Options>
+    <AutoPitch>Auto BPM </AutoPitch>
+    <AutoReset>Auto Pitch-Reset </AutoReset>
+    <AutoLevel>Auto Ganancia </AutoLevel>
+    <AutoSync>Auto Sincronización </AutoSync>
+    <MasterTempo>Master Tempo </MasterTempo>
+    <PitchRange>Rango del Pitch </PitchRange>
+    <Security>Seguridad </Security>
+    <Charts>Charts </Charts>
+    <ToolTip>Info-Burbujas </ToolTip>
+    <MultiInstance>Multi Instancia </MultiInstance>
+    <Skins>Cambiar Skin...</Skins>
+    <Visuals>Seleccionar Plugin Visual...</Visuals>
+    <SoundConfig>Configuración del Sonido...</SoundConfig>
+    <Enabled>: Activo</Enabled>
+    <Disabled>: Inactivo</Disabled>
+    <None>: Ninguna</None>
+    <Ask>: Preguntar</Ask>
+    <Always>: Siempre</Always>
+    <MixLength>Duración del Mix </MixLength>
+    <NoMix>: Sin Mix</NoMix>
+    <_5s>: 05 segundos</_5s>
+    <_10s>: 10 segundos</_10s>
+    <_15s>: 15 segundos</_15s>
+    <_20s>: 20 segundos</_20s>
+    <_30s>: 30 segundos</_30s>
+    <_8to8>: -08% a +08%</_8to8>
+    <_34to34>: -34% a +34%</_34to34>
+    <Crossfader>Crossfader </Crossfader>
+    <Smooth>: Fluido</Smooth>
+    <Full>: Completo</Full>
+    <Cut>: Corte</Cut>
+    <Scratch>Scratch </Scratch>
+    <Hold>: Sostener</Hold>
+    <Equalizer>Ecualizador </Equalizer>
+    <MixStart>Inicio del AutoMix </MixStart>
+    <Cue>: Cue</Cue>
+    <FirstBeat>: Primer Beat</FirstBeat>
+    <Start>: Inicio</Start>
+    <MixEnd>Fin del AutoMix </MixEnd>
+    <LastBeat>: Último Beat</LastBeat>
+    <End>: Final</End>
+    <Cue1>: Cue 1</Cue1>
+    <AutoStart>Inicio Automático</AutoStart>
+    <AutoCut>División Automática</AutoCut>
+    <RecordFile>Nombre del fichero : </RecordFile>
+    <Shortcuts>Atajos de Teclado...</Shortcuts>
+    <History>Historial...</History>
+    <WebSite>Página Web...</WebSite>
+  </Options>
+
+<ToolTips>
+  <Buttons>
+    <Close>Cerrar</Close>
+    <Minimize>Minimizar</Minimize>
+    <Maximize>Pantalla Completa</Maximize>
+    <Magic>Beatmix !</Magic>
+    <Play>Play</Play>
+    <Pause>Pause</Pause>
+    <PlayPause>Play/Pause</PlayPause>
+    <Stop>Stop</Stop>
+    <Cue>Cue</Cue>
+    <CueStop>Cue</CueStop>
+    <Select>Seleccionar</Select>
+    <PitchReset>Resetear Pitch</PitchReset>
+    <PitchVolume>Cambiar entre Pitch y Volumen</PitchVolume>
+    <MatchPitch>Ajuste automático del pitch</MatchPitch>
+    <MatchVolume>Ajuste automático de la ganancia</MatchVolume>
+    <MatchBeat>Ajuste automático del beat</MatchBeat>
+    <AutoMixNow>Mix Automático</AutoMixNow>
+    <Loop4th>Loop de 1/4 de beat</Loop4th>
+    <Loop2th>Loop de 1/2 beat</Loop2th>
+    <Loop1>Loop de 1 beat</Loop1>
+    <Loop2>Loop de 2 beats</Loop2>
+    <Loop4>Loop de 4 beats</Loop4>
+    <Loop8>Loop de 8 beats</Loop8>
+    <Effect1>Efecto 1</Effect1>
+    <Effect2>Efecto 2</Effect2>
+    <Effect3>Efecto 3</Effect3>
+    <EqReset>Resetear Ecualizadores</EqReset>
+    <KillBass>Kill Bass</KillBass>
+    <KillMedium>Kill Medium</KillMedium>
+    <KillHigh>Kill High</KillHigh>
+    <BrowseDirectory>Lista de Canciones</BrowseDirectory>
+    <BrowseSearch>Buscar</BrowseSearch>
+    <Samples>Samples</Samples>
+    <Effects>Efectos</Effects>
+    <Record>Grabar</Record>
+    <Options>Opciones</Options>
+  </Buttons>
+  <Sliders>
+    <Crossfader>Crossfader</Crossfader>
+    <SongPos>Posición en la canción</SongPos>
+    <Pitch>Pitch (velocidad de la canción)</Pitch>
+    <Level>Volumen</Level>
+    <Bass>Bajos</Bass>
+    <Medium>Medios</Medium>
+    <High>Agudos</High>
+    <Gain>Ganancia</Gain>
+    <Preview>PreEscucha</Preview>
+    <BassFader>Crossfader de Bajos</BassFader>
+    <MediumFader>Crossfader de Medios</MediumFader>
+    <HighFader>Crossfader de Agudos</HighFader>
+  </Sliders>
+  <SubButtons>
+    <Lock>Bloquear el panel</Lock>
+    <Favorite>Seleccionar como carpeta favorita</Favorite>
+    <Search>Buscar !</Search>
+    <ScanHD>Escanear Discos Duros</ScanHD>
+    <ScanCD>Escanear CDs</ScanCD>
+    <DeleteCD>Borrar CDs</DeleteCD>
+    <AutoMix>Mix Automático</AutoMix>
+    <Shuffle>Orden Aleatorio</Shuffle>
+    <OnlyNew>Únicamente las canciones nuevas</OnlyNew>
+    <Load>Cargar Playlist</Load>
+    <Save>Guardar Playlist</Save>
+    <Record>Iniciar/Parar la grabación</Record>
+    <Cut>Partir a otra pista</Cut>
+    <LoadSample>Cargar un sample</LoadSample>
+    <LoadEffect>Cargar una librería de Efectos</LoadEffect>
+  </SubButtons>
+  <Options>
+    <AutoPitch>Sincronizar los bpm automáticamente</AutoPitch>
+    <AutoPitchReset>Resetear el Pitch Automáticamente</AutoPitchReset>
+    <AutoLevel>Sincronizar la ganancia automáticamente</AutoLevel>
+    <AutoBeat>Sincronizar los beats automáticamente</AutoBeat>
+    <MixLength>Duración del Mix-Automático</MixLength>
+    <MixStart>Comienzo del AutoMix</MixStart>
+    <MixEnd>Configurar donde debería parar el AutoMix</MixEnd>
+    <Crossfader>Comportamiento del Crossfader</Crossfader>
+    <Security>Seguridad en los platos</Security>
+    <Charts>Enable charts info to be collected</Charts>
+    <ToolTip>Burbujas con información</ToolTip>
+    <Skin>Cargar una nueva skin</Skin>
+    <SoundCard>Configuración de las tarjetas de sonido</SoundCard>
+    <MultiInstance>Ejecutar varios AtomixMP3s a la vez</MultiInstance>
+    <MasterTempo>Modificar la velocidad sin cambiar el pitch</MasterTempo>
+    <PitchRange>Define el rango del controlador del pitch</PitchRange>
+    <Visuals>Lanzar un plugin visual</Visuals>
+    <AutoStart>Comienza a grabar cuando se activa el PLAY</AutoStart>
+    <AutoCut>Corta automáticamente cuando el crossfader cambia de plato</AutoCut>
+    <RecordFile>Nombre del fichero utilizado para grabar el mix</RecordFile>
+    <Shortcuts>Configurar los Atajos de Teclado</Shortcuts>
+    <History>Guardar la lista del historial</History>
+    <Scratch>Efecto de Scratch con el desplazamiento de las curvas rítmicas</Scratch>
+    <WebSite>Visitar la página web de AtomixMP3</WebSite>
+    <Equalizer>Ecualizador de 3 bandas</Equalizer>
+  </Options>
+</ToolTips>
+
+<ContextMenu>
+  <Rename>Renombrar</Rename>
+  <EditComment>Editar Comentario</EditComment>
+  <EditBpm>Editar Bpm</EditBpm>
+  <Delete>Borrar</Delete>
+  <MoveTo>Mover a</MoveTo>
+  <CopyTo>Copiar a</CopyTo>
+</ContextMenu>
+
+</Language>

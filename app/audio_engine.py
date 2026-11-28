@@ -1,0 +1,1175 @@
+import math
+import os
+import sys
+import threading
+import wave
+import av
+import numpy as np
+import sounddevice as sd
+from pylibrb import RubberBandStretcher, Option as RBOption
+from scipy.signal import lfilter
+from PySide6.QtCore import QObject, Signal
+
+SAMPLE_RATE = 44100
+BLOCK_FRAMES = 512        # audio callback block (11.6 ms)
+OUTPUT_LATENCY = 0.03     # requested device latency in seconds
+GIL_SWITCH_INTERVAL = 0.0005
+
+
+def decode_audio_file(path: str, excerpt_sec: float | None = None) -> tuple[np.ndarray, dict]:
+    """
+    Decodes any FFmpeg-supported audio (MP3/WAV/WMA/FLAC/OGG/M4A...) with PyAV into
+    a float32 stereo numpy array of shape (N, 2) in [-1, 1] at SAMPLE_RATE.
+    Corrupt packets are skipped; a file with no decodable audio raises RuntimeError.
+    With excerpt_sec, only about that many seconds around the middle are decoded
+    (fast path for background BPM analysis).
+    Returns (samples, metadata_dict).
+    """
+    meta = {"title": "", "author": "", "path": path}
+    base = os.path.splitext(os.path.basename(path))[0]
+    if " - " in base:
+        parts = base.split(" - ", 1)
+        meta["author"] = parts[0].strip()
+        meta["title"] = parts[1].strip()
+    else:
+        meta["title"] = base
+
+    if not os.path.isfile(path):
+        raise RuntimeError(f"File not found: {path}")
+
+    chunks: list[np.ndarray] = []
+    try:
+        with av.open(path) as container:
+            stream = next((s for s in container.streams if s.type == "audio"), None)
+            if stream is None:
+                raise RuntimeError(f"No audio stream in {path}")
+            # Use ID3/Vorbis tags only when the filename gives no "Author - Title"
+            if not meta["author"]:
+                tags = {k.lower(): v for k, v in (container.metadata or {}).items()}
+                tags.update({k.lower(): v for k, v in (stream.metadata or {}).items()})
+                if tags.get("artist"):
+                    meta["author"] = tags["artist"].strip()
+                    if tags.get("title"):
+                        meta["title"] = tags["title"].strip()
+            resampler = av.AudioResampler(format="flt", layout="stereo", rate=SAMPLE_RATE)
+            limit = None
+            if excerpt_sec is not None:
+                limit = int(excerpt_sec * SAMPLE_RATE)
+                dur = (container.duration or 0) / av.time_base
+                start = max(0.0, dur / 2.0 - excerpt_sec / 2.0)
+                if start > 1.0:
+                    try:
+                        container.seek(int(start * av.time_base))
+                    except av.error.FFmpegError:
+                        pass
+            got = 0
+            for packet in container.demux(stream):
+                if limit is not None and got >= limit:
+                    break
+                try:
+                    frames = packet.decode()
+                except av.error.FFmpegError:
+                    continue  # skip corrupt packet, keep the rest of the song
+                for frame in frames:
+                    for rf in resampler.resample(frame):
+                        chunks.append(rf.to_ndarray().reshape(-1, 2))
+                        got += len(chunks[-1])
+            for rf in resampler.resample(None):
+                chunks.append(rf.to_ndarray().reshape(-1, 2))
+    except av.error.FFmpegError as e:
+        raise RuntimeError(f"Could not decode {os.path.basename(path)}: {e}") from e
+
+    if not chunks:
+        raise RuntimeError(f"Could not decode {os.path.basename(path)}")
+    arr = np.concatenate(chunks, axis=0)
+    return np.ascontiguousarray(arr, dtype=np.float32), meta
+
+
+# ---------- Tempo analysis ----------
+
+_ONSET_HOP = 256          # 172.3 onset frames per second
+_ONSET_WIN = 1024
+_BPM_MIN, _BPM_MAX = 75.0, 170.0
+
+
+def _onset_strength(mono: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Log-magnitude spectral flux (half-wave rectified), one value per hop.
+
+    Returns (full_band, low_band). The low band (~40-200 Hz, kick drum) is used
+    to place the beat grid, so off-beat hi-hats don't shift it by half a beat.
+    """
+    n_frames = 1 + (len(mono) - _ONSET_WIN) // _ONSET_HOP
+    if n_frames < 8:
+        z = np.zeros(0, dtype=np.float32)
+        return z, z
+    window = np.hanning(_ONSET_WIN).astype(np.float32)
+    frames = np.lib.stride_tricks.as_strided(
+        mono, shape=(n_frames, _ONSET_WIN), strides=(mono.strides[0] * _ONSET_HOP, mono.strides[0])
+    )
+    flux = np.zeros(n_frames, dtype=np.float32)
+    low = np.zeros(n_frames, dtype=np.float32)
+    lo_bins = slice(1, 5)  # 43..215 Hz with a 1024-point FFT at 44.1 kHz
+    prev = None
+    batch = 256  # small FFT batches: never hold the GIL long enough to starve audio
+    for s in range(0, n_frames, batch):
+        mag = np.abs(np.fft.rfft(frames[s : s + batch] * window, axis=1))
+        logmag = np.log1p(100.0 * mag).astype(np.float32)
+        if prev is not None:
+            logmag_full = np.vstack([prev[None, :], logmag])
+        else:
+            logmag_full = np.vstack([logmag[:1], logmag])
+        d = np.maximum(0.0, np.diff(logmag_full, axis=0))
+        flux[s : s + len(logmag)] = d.sum(axis=1)
+        low[s : s + len(logmag)] = d[:, lo_bins].sum(axis=1)
+        prev = logmag[-1]
+    kernel = np.ones(16) / 16.0
+    flux -= np.convolve(flux, kernel, mode="same")  # remove slow trend
+    low -= np.convolve(low, kernel, mode="same")
+    return np.maximum(flux, 0.0), np.maximum(low, 0.0)
+
+
+def _interp(a: np.ndarray, x: np.ndarray) -> np.ndarray:
+    i0 = np.floor(x).astype(np.int64)
+    frac = x - i0
+    return a[i0] * (1.0 - frac) + a[np.minimum(i0 + 1, len(a) - 1)] * frac
+
+
+def detect_bpm(mono: np.ndarray) -> tuple[float, float]:
+    """Returns (bpm, first_beat_sec). Precise to ~0.05 BPM on steady dance music."""
+    # Analyse up to 2 minutes from the middle of the track (skips quiet intros)
+    max_len = SAMPLE_RATE * 120
+    off = max(0, (len(mono) - max_len) // 2)
+    seg = np.ascontiguousarray(mono[off : off + max_len], dtype=np.float32)
+    onset, low_onset = _onset_strength(seg)
+    if len(onset) < 400 or np.std(onset) < 1e-6:
+        return 120.0, 0.0
+    fps = SAMPLE_RATE / _ONSET_HOP
+    o = onset - onset.mean()
+    nfft = 1 << int(math.ceil(math.log2(2 * len(o))))
+    spec = np.fft.rfft(o, nfft)
+    ac = np.fft.irfft(spec * np.conj(spec), nfft)[: len(o)]
+    ac /= ac[0] + 1e-9
+
+    # Coarse: comb score over a 0.1 BPM grid, summing several beat multiples
+    def comb(bpms: np.ndarray, n_mult: int) -> np.ndarray:
+        periods = 60.0 * fps / bpms
+        score = np.zeros(len(bpms))
+        for m in range(1, n_mult + 1):
+            lag = periods * m
+            ok = lag < len(ac) - 2
+            score[ok] += _interp(ac, lag[ok])
+        return score
+
+    grid = np.arange(_BPM_MIN, _BPM_MAX, 0.1)
+    weights = np.exp(-0.5 * ((grid - 125.0) / 40.0) ** 2)  # mild prior toward dance tempos
+    coarse = comb(grid, 4) * (0.6 + 0.4 * weights)
+    best = float(grid[int(np.argmax(coarse))])
+    # Fine: long-range multiples pin the period precisely
+    fine_grid = np.arange(best - 0.3, best + 0.3, 0.005)
+    n_mult = max(4, int((len(ac) * 0.6) / (60.0 * fps / best)))
+    fine = comb(fine_grid, min(n_mult, 64))
+    bpm = float(fine_grid[int(np.argmax(fine))])
+
+    # Beat phase: comb over candidate offsets inside one period, on the kick band
+    # when it carries a clear pulse (falls back to full band for bass-less music)
+    period = 60.0 * fps / bpm
+    k = np.arange(int((len(onset) - period) / period))
+    if len(k) == 0:
+        return round(bpm, 2), 0.0
+    phases = np.arange(0.0, period, 0.5)
+
+    def phase_scores(env: np.ndarray) -> np.ndarray:
+        return np.array([_interp(env, ph + k * period).mean() for ph in phases])
+
+    scores = phase_scores(low_onset)
+    if scores.max() < 1.5 * (scores.mean() + 1e-9):
+        scores = phase_scores(onset)
+    phase_frames = float(phases[int(np.argmax(scores))])
+    # Flux peaks ~half a window + one hop before the actual attack: compensate
+    latency = (_ONSET_WIN / 2 + _ONSET_HOP) / SAMPLE_RATE
+    first_beat_sec = (off / SAMPLE_RATE + phase_frames / fps + latency) % (60.0 / bpm)
+    return round(bpm, 2), first_beat_sec
+
+
+def analyze_track(samples: np.ndarray) -> tuple[float, float, float, np.ndarray]:
+    """
+    Computes (bpm, first_beat_sec, auto_gain, rhythm_envelope).
+    rhythm_envelope is downsampled to ~100 Hz for the classic AtomixMP3 <rhythm> display.
+    """
+    n = len(samples)
+    if n < SAMPLE_RATE:
+        return 120.0, 0.0, 1.0, np.zeros(100, dtype=np.float32)
+
+    mono = 0.5 * (samples[:, 0] + samples[:, 1])
+
+    # Auto-gain (target RMS ~ 0.18)
+    rms = float(np.sqrt(np.mean(mono[::4] ** 2)) + 1e-6)
+    auto_gain = float(np.clip(0.18 / rms, 0.4, 2.5))
+
+    # Envelope at 100 Hz (hop = 441 samples)
+    hop = 441
+    n_frames = n // hop
+    trimmed = mono[: n_frames * hop].reshape(n_frames, hop)
+    env = np.sqrt(np.mean(trimmed * trimmed, axis=1)).astype(np.float32)
+    env_max = float(np.max(env) + 1e-6)
+    rhythm_env = np.clip(env / env_max, 0.0, 1.0)
+
+    bpm, first_beat_sec = detect_bpm(mono)
+    return bpm, first_beat_sec, auto_gain, rhythm_env
+
+
+def list_output_devices(with_channels: bool = False) -> list[tuple]:
+    """(device index, 'Name (Host API)'[, max output channels]) for every output-capable device."""
+    hostapis = sd.query_hostapis()
+    out = []
+    for i, d in enumerate(sd.query_devices()):
+        if d["max_output_channels"] >= 2:
+            label = f"{d['name']} ({hostapis[d['hostapi']]['name']})"
+            out.append((i, label, int(d["max_output_channels"])) if with_channels else (i, label))
+    return out
+
+
+def default_output_device() -> int | None:
+    """Prefer the WASAPI default output (lowest shared-mode latency on Windows)."""
+    for h in sd.query_hostapis():
+        if "WASAPI" in h["name"] and h["default_output_device"] >= 0:
+            return h["default_output_device"]
+    return None
+
+
+def _biquad_lowshelf(gain_db: float, fc: float = 250.0, fs: float = SAMPLE_RATE):
+    A = 10.0 ** (gain_db / 40.0)
+    w0 = 2.0 * math.pi * fc / fs
+    cw = math.cos(w0)
+    sw = math.sin(w0)
+    alpha = sw / 2.0 * math.sqrt(2.0)
+    sq = 2.0 * math.sqrt(A) * alpha
+    b0 = A * ((A + 1) - (A - 1) * cw + sq)
+    b1 = 2 * A * ((A - 1) - (A + 1) * cw)
+    b2 = A * ((A + 1) - (A - 1) * cw - sq)
+    a0 = (A + 1) + (A - 1) * cw + sq
+    a1 = -2 * ((A - 1) + (A + 1) * cw)
+    a2 = (A + 1) + (A - 1) * cw - sq
+    return np.array([b0 / a0, b1 / a0, b2 / a0], dtype=np.float32), np.array([1.0, a1 / a0, a2 / a0], dtype=np.float32)
+
+
+def _biquad_highshelf(gain_db: float, fc: float = 4000.0, fs: float = SAMPLE_RATE):
+    A = 10.0 ** (gain_db / 40.0)
+    w0 = 2.0 * math.pi * fc / fs
+    cw = math.cos(w0)
+    sw = math.sin(w0)
+    alpha = sw / 2.0 * math.sqrt(2.0)
+    sq = 2.0 * math.sqrt(A) * alpha
+    b0 = A * ((A + 1) + (A - 1) * cw + sq)
+    b1 = -2 * A * ((A - 1) + (A + 1) * cw)
+    b2 = A * ((A + 1) + (A - 1) * cw - sq)
+    a0 = (A + 1) - (A - 1) * cw + sq
+    a1 = 2 * ((A - 1) - (A + 1) * cw)
+    a2 = (A + 1) - (A - 1) * cw - sq
+    return np.array([b0 / a0, b1 / a0, b2 / a0], dtype=np.float32), np.array([1.0, a1 / a0, a2 / a0], dtype=np.float32)
+
+
+def _biquad_peaking(gain_db: float, fc: float = 1200.0, q: float = 1.0, fs: float = SAMPLE_RATE):
+    A = 10.0 ** (gain_db / 40.0)
+    w0 = 2.0 * math.pi * fc / fs
+    cw = math.cos(w0)
+    sw = math.sin(w0)
+    alpha = sw / (2.0 * q)
+    b0 = 1.0 + alpha * A
+    b1 = -2.0 * cw
+    b2 = 1.0 - alpha * A
+    a0 = 1.0 + alpha / A
+    a1 = -2.0 * cw
+    a2 = 1.0 - alpha / A
+    return np.array([b0 / a0, b1 / a0, b2 / a0], dtype=np.float32), np.array([1.0, a1 / a0, a2 / a0], dtype=np.float32)
+
+
+def _biquad_pass(kind: str, fc: float, q: float, fs: float = SAMPLE_RATE):
+    """RBJ low-pass ('lp') / high-pass ('hp') biquad."""
+    fc = min(fc, fs * 0.45)
+    w0 = 2.0 * math.pi * fc / fs
+    cw = math.cos(w0)
+    alpha = math.sin(w0) / (2.0 * q)
+    if kind == "lp":
+        b0, b1, b2 = (1 - cw) / 2, 1 - cw, (1 - cw) / 2
+    else:
+        b0, b1, b2 = (1 + cw) / 2, -(1 + cw), (1 + cw) / 2
+    a0, a1, a2 = 1 + alpha, -2 * cw, 1 - alpha
+    return np.array([b0 / a0, b1 / a0, b2 / a0]), np.array([1.0, a1 / a0, a2 / a0])
+
+
+class Deck:
+    """Single DJ Deck matching AtomixMP3 v2.3 features."""
+
+    def __init__(self, chan: int):
+        self.chan = chan
+        self.lock = threading.Lock()
+        self.samples: np.ndarray | None = None
+        self.rhythm_env: np.ndarray = np.zeros(1, dtype=np.float32)
+        self.title = ""
+        self.author = ""
+        self.path = ""
+        self.error_msg = ""
+
+        self.bpm = 120.0
+        self.first_beat_sec = 0.0
+        self.auto_gain = 1.0
+
+        self.pos = 0.0  # float sample index
+        self.cue_pos = 0.0
+        self.playing = False
+
+        # Controls (normalized 0.0 .. 1.0, center = 0.5)
+        self.level = 1.0
+        self.gain = 0.5
+        self.pitch = 0.5  # 0.5 = 0%, 0.0 = -range, 1.0 = +range
+        self.pitch_bend = 0.0
+        self.scratch_vel = 0.0
+        self.scratching = False
+
+        # 3-band EQ (0.5 = 0dB, 0.0 = -24dB, 1.0 = +12dB)
+        self.bass = 0.5
+        self.medium = 0.5
+        self.high = 0.5
+        self.kill_bass = False
+        self.kill_medium = False
+        self.kill_high = False
+        self._eq_dirty = True
+        self._zi_low = np.zeros((2, 2), dtype=np.float32)
+        self._zi_mid = np.zeros((2, 2), dtype=np.float32)
+        self._zi_high = np.zeros((2, 2), dtype=np.float32)
+        self._b_low, self._a_low = _biquad_lowshelf(0.0)
+        self._b_mid, self._a_mid = _biquad_peaking(0.0)
+        self._b_high, self._a_high = _biquad_highshelf(0.0)
+
+        # Beat Loops (0 = off, else 1, 2, 4, 8 beats)
+        self.loop_beats = 0
+        self.loop_start = 0.0
+        self.loop_end = 0.0
+
+        # Built-in AtomixMP3 DSP Effects (Flanger, Brake, Over-Loop)
+        # All effect parameters are normalized 0..1 (they map 1:1 to the TriSliders)
+        self.fx_flanger = False
+        self.fx_flanger_depth = 0.6
+        self.fx_flanger_rate = 0.3       # LFO 0.1 .. 2 Hz
+        self._flanger_buf = np.zeros((2048, 2), dtype=np.float32)
+        self._flanger_idx = 0
+        self._flanger_phase = 0.0
+
+        self.fx_brake = False
+        self.fx_brake_speed = 1.0
+        self.fx_brake_rate = 0.5
+
+        self.fx_overloop = False
+        self.fx_overloop_len = 0.5       # 1/4 .. 2 beats
+        self.fx_overloop_mix = 0.75      # 0 = track only, 1 = loop only
+        self._overloop_buf: np.ndarray | None = None
+        self._overloop_pos = 0.0
+
+        self.fx_echo = False
+        self.fx_echo_feedback = 0.45     # 0 .. 0.85
+        self.fx_echo_time = 0.5          # 1/4, 1/2, 3/4, 1 beat
+        self._echo_buf = np.zeros((SAMPLE_RATE * 3, 2), dtype=np.float32)
+        self._echo_idx = 0
+        self._echo_tail = 0              # frames left to ring out after switching off
+
+        self.fx_filter = False
+        self.fx_filter_cutoff = 0.25     # <0.5 low-pass sweep, >0.5 high-pass sweep
+        self.fx_filter_reso = 0.4
+        self._filter_coeffs: tuple | None = None
+        self._filter_key: tuple | None = None
+        self._zi_filter = np.zeros((2, 2), dtype=np.float32)
+
+        # Scratch mode: False = 'Activo' (adds to playing speed), True = 'Sostener' (hold)
+        self.scratch_hold = True
+
+        # Master Tempo stretcher state (created lazily on first use)
+        self._rb: RubberBandStretcher | None = None
+        self._rb_active = False
+        self._rb_expected_pos = 0.0
+        self._rb_skip = 0
+
+    def load(self, path: str, auto_gain_enabled: bool = True):
+        samples, meta = decode_audio_file(path)
+        bpm, first_beat, ag, env = analyze_track(samples)
+        with self.lock:
+            self.samples = samples
+            self.rhythm_env = env
+            self.title = meta["title"]
+            self.author = meta["author"]
+            self.path = path
+            self.error_msg = ""
+            self.bpm = bpm
+            self.first_beat_sec = first_beat
+            self.auto_gain = ag
+            self.pos = 0.0
+            self.cue_pos = 0.0
+            self.playing = False
+            self.loop_beats = 0
+            self.fx_brake = False
+            self.fx_brake_speed = 1.0
+            self.fx_overloop = False
+            self._overloop_buf = None
+            self._echo_buf[:] = 0.0
+            self._echo_tail = 0
+            self._rb_active = False
+            if auto_gain_enabled:
+                # Map auto_gain to gain knob around 0.5
+                self.gain = float(np.clip(0.5 + math.log2(max(ag, 0.25)) * 0.25, 0.0, 1.0))
+
+    def duration_sec(self) -> float:
+        if self.samples is None:
+            return 0.0
+        return len(self.samples) / float(SAMPLE_RATE)
+
+    def position_sec(self) -> float:
+        return self.pos / float(SAMPLE_RATE)
+
+    def position_norm(self) -> float:
+        if self.samples is None or len(self.samples) == 0:
+            return 0.0
+        return float(np.clip(self.pos / len(self.samples), 0.0, 1.0))
+
+    def speed_ratio(self, pitch_range: float = 0.08) -> float:
+        delta = (self.pitch - 0.5) * 2.0 * pitch_range + self.pitch_bend
+        return max(0.25, 1.0 + delta)
+
+    def effective_bpm(self, pitch_range: float = 0.08) -> float:
+        return self.bpm * self.speed_ratio(pitch_range)
+
+    def beat_phase(self) -> float:
+        """Returns 0.0..1.0 position inside current beat."""
+        if self.bpm <= 0:
+            return 0.0
+        beat_sec = 60.0 / self.bpm
+        rel = (self.position_sec() - self.first_beat_sec) / beat_sec
+        return rel - math.floor(rel)
+
+    def set_loop(self, beats: int):
+        with self.lock:
+            if self.samples is None:
+                return
+            if self.loop_beats == beats:
+                self.loop_beats = 0
+                return
+            beat_samples = (60.0 / max(self.bpm, 40.0)) * SAMPLE_RATE
+            self.loop_beats = beats
+            self.loop_start = self.pos
+            self.loop_end = min(len(self.samples) - 1, self.pos + beats * beat_samples)
+
+    def toggle_overloop(self, enabled: bool):
+        with self.lock:
+            self.fx_overloop = enabled
+            if enabled and self.samples is not None:
+                beat_s = (60.0 / max(self.bpm, 40.0)) * SAMPLE_RATE
+                n_s = int(max(2048, beat_s * (0.25 + self.fx_overloop_len * 1.75)))
+                start = int(self.pos)
+                end = min(len(self.samples), start + n_s)
+                if end > start + 256:
+                    buf = self.samples[start:end].copy()
+                    fade = min(256, len(buf) // 4)  # de-click the loop seam
+                    ramp = np.linspace(0.0, 1.0, fade, dtype=np.float32)[:, None]
+                    buf[:fade] *= ramp
+                    buf[-fade:] *= ramp[::-1]
+                    self._overloop_buf = buf
+                    self._overloop_pos = 0.0
+                else:
+                    self._overloop_buf = None
+            else:
+                self._overloop_buf = None
+
+    def set_effect(self, name: str, on: bool):
+        """Switches a built-in effect by name ('brake', 'flanger', 'overloop', 'echo', 'filter')."""
+        if name == "overloop":
+            self.toggle_overloop(on)
+            return
+        with self.lock:
+            setattr(self, f"fx_{name}", on)
+            if name == "echo" and not on:
+                self._echo_tail = int(SAMPLE_RATE * 4)
+            if name == "filter" and on:
+                self._zi_filter[:] = 0.0
+
+    # ---------- Effect DSP (called with self.lock held) ----------
+    def _fx_overloop(self, out: np.ndarray, frames: int, rate: float) -> np.ndarray:
+        ol = self._overloop_buf
+        ol_len = len(ol)
+        step = abs(rate) if abs(rate) > 1e-4 else 1.0
+        idx = (self._overloop_pos + np.arange(frames, dtype=np.float64) * step) % ol_len
+        i0 = np.floor(idx).astype(np.int32)
+        i1 = (i0 + 1) % ol_len
+        frac = (idx - i0)[:, None]
+        loop = (ol[i0] * (1.0 - frac) + ol[i1] * frac).astype(np.float32)
+        self._overloop_pos = float((self._overloop_pos + frames * step) % ol_len)
+        m = float(self.fx_overloop_mix)
+        return out * (1.0 - m) + loop * m
+
+    def _fx_flanger(self, out: np.ndarray, frames: int) -> np.ndarray:
+        buf_len = len(self._flanger_buf)
+        lfo_hz = 0.1 + 1.9 * self.fx_flanger_rate
+        t = np.arange(frames, dtype=np.float32)
+        lfo = 0.5 + 0.5 * np.sin(self._flanger_phase + 2.0 * math.pi * lfo_hz * t / SAMPLE_RATE)
+        self._flanger_phase = float((self._flanger_phase + 2.0 * math.pi * lfo_hz * frames / SAMPLE_RATE) % (2.0 * math.pi))
+        delays = (20.0 + lfo * (280.0 * self.fx_flanger_depth)).astype(np.int32)
+        write_idx = (self._flanger_idx + np.arange(frames)) % buf_len
+        self._flanger_buf[write_idx] = out
+        read_idx = (write_idx - delays) % buf_len
+        self._flanger_idx = int((self._flanger_idx + frames) % buf_len)
+        return 0.65 * out + 0.55 * self._flanger_buf[read_idx]
+
+    def _fx_echo(self, out: np.ndarray, frames: int, feed_input: bool = True) -> np.ndarray:
+        """Beat-synced feedback echo: y[n] = x[n] + fb * y[n - D]."""
+        buf = self._echo_buf
+        buf_len = len(buf)
+        beats = (1 + int(min(self.fx_echo_time, 0.999) * 4)) / 4.0  # 1/4, 1/2, 3/4, 1 beat
+        d = int(beats * 60.0 / max(self.bpm, 40.0) * SAMPLE_RATE)
+        d = int(np.clip(d, frames, buf_len - frames - 1))  # >= block, so the read is all past data
+        fb = 0.85 * float(self.fx_echo_feedback)
+        w = (self._echo_idx + np.arange(frames)) % buf_len
+        delayed = buf[(w - d) % buf_len]
+        x = out if feed_input else np.zeros_like(out)
+        y = x + fb * delayed
+        buf[w] = y
+        self._echo_idx = int((self._echo_idx + frames) % buf_len)
+        if not feed_input:
+            self._echo_tail = max(0, self._echo_tail - frames)
+            if self._echo_tail == 0:
+                buf[:] = 0.0
+            return out + fb * delayed
+        return y
+
+    def _fx_filter(self, out: np.ndarray) -> np.ndarray:
+        """DJ filter: knob left of centre sweeps a low-pass down, right sweeps a high-pass up."""
+        c = float(self.fx_filter_cutoff)
+        q = 0.7 + 5.3 * float(self.fx_filter_reso)
+        key = (round(c, 3), round(q, 2))
+        if key != self._filter_key:
+            if c < 0.5:
+                fc = 20000.0 * (200.0 / 20000.0) ** ((0.5 - c) / 0.5)  # 20 kHz -> 200 Hz
+                kind = "lp"
+            else:
+                fc = 20.0 * (8000.0 / 20.0) ** ((c - 0.5) / 0.5)        # 20 Hz -> 8 kHz
+                kind = "hp"
+            self._filter_coeffs = _biquad_pass(kind, fc, q)
+            self._filter_key = key
+        b, a = self._filter_coeffs
+        for ch in range(2):
+            out[:, ch], self._zi_filter[:, ch] = lfilter(b, a, out[:, ch], zi=self._zi_filter[:, ch])
+        return out
+
+    def _update_eq_coeffs(self):
+        def to_db(v, killed):
+            if killed or v <= 0.01:
+                return -26.0
+            return (v - 0.5) * 32.0 if v < 0.5 else (v - 0.5) * 20.0
+
+        self._b_low, self._a_low = _biquad_lowshelf(to_db(self.bass, self.kill_bass))
+        self._b_mid, self._a_mid = _biquad_peaking(to_db(self.medium, self.kill_medium))
+        self._b_high, self._a_high = _biquad_highshelf(to_db(self.high, self.kill_high))
+        self._eq_dirty = False
+
+    # ---------- Master Tempo (Rubber Band real-time time-stretch) ----------
+    def _read_source(self, k: int) -> np.ndarray | None:
+        """Reads k source frames at 1x from self.pos (honouring loops); None at track end."""
+        n_total = len(self.samples)
+        start = int(self.pos)
+        if self.loop_beats > 0 and self.loop_end > self.loop_start + 64:
+            ls = int(self.loop_start)
+            loop_len = max(1, int(self.loop_end) - ls)
+            idx = ls + (start + np.arange(k) - ls) % loop_len
+            self.pos = float(ls + (start + k - ls) % loop_len)
+            return self.samples[idx]
+        if start >= n_total - 1:
+            return None
+        end = min(n_total, start + k)
+        self.pos = float(end)
+        return self.samples[start:end]
+
+    def _render_stretched(self, frames: int, rate: float, n_total: int) -> np.ndarray:
+        out = np.zeros((frames, 2), dtype=np.float32)
+        st = self._rb
+        if st is None:
+            st = self._rb = RubberBandStretcher(
+                SAMPLE_RATE, 2,
+                # R3 engine, short window: exact pitch at ~0.3 ms per block
+                RBOption.PROCESS_REALTIME | RBOption.ENGINE_FINER | RBOption.WINDOW_SHORT,
+            )
+        # Restart the stretcher after any discontinuity (seek, cue, mode switch)
+        if not self._rb_active or abs(self.pos - self._rb_expected_pos) > 1.0:
+            st.reset()
+            st.time_ratio = 1.0 / rate
+            pad = st.get_preferred_start_pad()
+            if pad > 0:
+                st.process(np.zeros((2, pad), dtype=np.float32))
+            self._rb_skip = st.get_start_delay()
+            self._rb_active = True
+        st.time_ratio = 1.0 / max(rate, 0.25)
+
+        ended = False
+        while st.available() < frames + self._rb_skip:
+            k = min(max(st.get_samples_required(), 256), 4096)
+            chunk = self._read_source(k)
+            if chunk is None:
+                ended = True
+                break
+            st.process(np.ascontiguousarray(chunk.T))
+        if self._rb_skip > 0:
+            drop = min(self._rb_skip, st.available())
+            if drop > 0:
+                st.retrieve(drop)
+                self._rb_skip -= drop
+        got = st.retrieve(min(frames, st.available()))
+        if got.size:
+            out[: got.shape[1]] = got.T
+        if ended and got.shape[1] < frames:
+            self.pos = float(n_total - 1)
+            self.playing = False
+            self._rb_active = False
+        self._rb_expected_pos = self.pos
+        return out
+
+    def render(self, frames: int, pitch_range: float, eq_enabled: bool, master_tempo: bool = False) -> np.ndarray:
+        out = np.zeros((frames, 2), dtype=np.float32)
+        with self.lock:
+            if self.samples is None or (not self.playing and not self.scratching):
+                return out
+
+            n_total = len(self.samples)
+            normal_rate = self.speed_ratio(pitch_range)
+            if self.fx_brake:
+                self.fx_brake_speed = max(0.0, self.fx_brake_speed - (0.015 + self.fx_brake_rate * 0.05))
+            else:
+                self.fx_brake_speed = min(1.0, self.fx_brake_speed + 0.08)
+            normal_rate *= self.fx_brake_speed
+            if self.scratching:
+                # 'Sostener' (hold) or a paused deck: the platter follows the mouse only.
+                # 'Activo': the mouse movement is added on top of the playing speed.
+                rate = self.scratch_vel if (self.scratch_hold or not self.playing) else normal_rate + self.scratch_vel
+            else:
+                rate = normal_rate
+
+            use_stretch = (
+                master_tempo and not self.scratching
+                and not self.fx_brake and self.fx_brake_speed >= 0.999
+            )
+            if not use_stretch:
+                self._rb_active = False
+
+            if use_stretch:
+                out = self._render_stretched(frames, rate, n_total)
+            elif abs(rate) >= 1e-4:
+                # float64: float32 loses sub-sample precision past ~3 min (2^23 samples)
+                idx = self.pos + np.arange(frames, dtype=np.float64) * rate
+                if self.loop_beats > 0 and self.loop_end > self.loop_start + 64:
+                    loop_len = self.loop_end - self.loop_start
+                    idx = self.loop_start + np.mod(idx - self.loop_start, loop_len)
+                    self.pos = float(self.loop_start + ((self.pos + frames * rate - self.loop_start) % loop_len))
+                else:
+                    new_pos = self.pos + frames * rate
+                    if new_pos >= n_total - 1:
+                        idx = np.clip(idx, 0, n_total - 1)
+                        self.pos = float(n_total - 1)
+                        self.playing = False
+                    elif new_pos < 0:
+                        idx = np.clip(idx, 0, n_total - 1)
+                        self.pos = 0.0
+                    else:
+                        self.pos = float(new_pos)
+                i0 = np.floor(idx).astype(np.int32)
+                i1 = np.minimum(i0 + 1, n_total - 1)
+                frac = (idx - i0)[:, None]
+                out = (self.samples[i0] * (1.0 - frac) + self.samples[i1] * frac).astype(np.float32)
+
+            # Over-Loop: a captured slice loops *over* the track, which keeps running underneath
+            if self.fx_overloop and self._overloop_buf is not None and len(self._overloop_buf) > 0:
+                out = self._fx_overloop(out, frames, rate)
+
+            # 3-band EQ
+            if eq_enabled:
+                if self._eq_dirty:
+                    self._update_eq_coeffs()
+                for ch in range(2):
+                    y, self._zi_low[:, ch] = lfilter(self._b_low, self._a_low, out[:, ch], zi=self._zi_low[:, ch])
+                    y, self._zi_mid[:, ch] = lfilter(self._b_mid, self._a_mid, y, zi=self._zi_mid[:, ch])
+                    y, self._zi_high[:, ch] = lfilter(self._b_high, self._a_high, y, zi=self._zi_high[:, ch])
+                    out[:, ch] = y
+
+            if self.fx_filter:
+                out = self._fx_filter(out)
+            if self.fx_flanger:
+                out = self._fx_flanger(out, frames)
+            if self.fx_echo:
+                out = self._fx_echo(out, frames)
+            elif self._echo_tail > 0:
+                out = self._fx_echo(out, frames, feed_input=False)  # let the echoes ring out
+
+            # Gain & Channel Level
+            gain_mult = 2.0 ** ((self.gain - 0.5) * 4.0)
+            out *= float(self.level * gain_mult)
+            return out
+
+
+class _Ring:
+    """Lock-protected stereo FIFO between the master and pre-listen card callbacks.
+
+    The two cards run on independent clocks, so the fill level is capped
+    (oldest audio dropped) to keep headphone latency low; an empty ring
+    yields silence.
+    """
+
+    def __init__(self, capacity: int, max_fill: int):
+        self.buf = np.zeros((capacity, 2), dtype=np.float32)
+        self.max_fill = max_fill
+        self.r = 0
+        self.w = 0
+        self.lock = threading.Lock()
+
+    def clear(self):
+        with self.lock:
+            self.r = self.w = 0
+
+    def push(self, x: np.ndarray):
+        n = len(x)
+        cap = len(self.buf)
+        with self.lock:
+            idx = (self.w + np.arange(n)) % cap
+            self.buf[idx] = x
+            self.w += n
+            if self.w - self.r > self.max_fill:
+                self.r = self.w - self.max_fill
+
+    def pop(self, n: int) -> np.ndarray:
+        cap = len(self.buf)
+        out = np.zeros((n, 2), dtype=np.float32)
+        with self.lock:
+            avail = min(n, self.w - self.r)
+            if avail > 0:
+                out[:avail] = self.buf[(self.r + np.arange(avail)) % cap]
+                self.r += avail
+        return out
+
+
+class SampleVoice:
+    def __init__(self, data: np.ndarray, volume: float = 0.85, pad_idx: int = -1):
+        self.data = data
+        self.volume = volume
+        self.pad_idx = pad_idx
+        self.pos = 0
+
+
+class AudioEngine(QObject):
+    """Real-time 2-deck DJ audio mixer, sampler, automix, and WAV recorder."""
+
+    record_updated = Signal(float, float)  # seconds, megabytes
+
+    def __init__(self):
+        super().__init__()
+        self.decks = {1: Deck(1), 2: Deck(2)}
+        self.crossfader = 0.5  # 0.0 = Deck 1, 1.0 = Deck 2
+        self.crossfader_mode = "Smooth"  # Smooth, Full, Cut
+        self.pitch_range = 0.08  # 0.08 (±8%) or 0.34 (±34%)
+        self.eq_enabled = True
+        self.auto_bpm = True
+        self.auto_gain = True
+        self.auto_sync = True
+        self.auto_pitch_reset = False
+        self.mix_length_sec = 10.0
+
+        # AutoMix state
+        self.automix_active = False
+        self._automix_target = 1.0
+        self.master_level = 0.0  # 0.0..1.0 for live VU meter
+
+        # Sampler voices
+        self._sample_lock = threading.Lock()
+        self._sample_cache: dict[str, np.ndarray] = {}
+        self._active_samples: list[SampleVoice] = []
+        self.sample_levels = [0.0] * 12
+
+        # WAV Recorder
+        self._rec_lock = threading.Lock()
+        self.recording = False
+        self.rec_waiting = False
+        self.rec_autostart = True
+        self.rec_autocut = False
+        self.rec_path = ""
+        self._rec_wf: wave.Wave_write | None = None
+        self.rec_frames = 0
+        self.rec_total_frames = 0
+        self._rec_split_idx = 0
+        self._last_xf_side = 0
+
+        # Master Tempo (time-stretch with Rubber Band: pitch changes tempo, not key)
+        self.master_tempo = False
+
+        # Audio output (PortAudio via sounddevice; callbacks run on native threads)
+        self._stream: sd.OutputStream | None = None
+        self._stream_channels = 2
+        self.output_device: int | None = default_output_device()
+        self.underflows = 0
+        self.last_error = ""
+
+        # Sound configuration, as in AtomixMP3's dialog (two rows of pictures):
+        #   card_mode: "1card"  - one stereo card
+        #              "4ch"    - one multichannel card ("3d"): outputs 1-2 and 3-4
+        #              "2cards" - two stereo cards
+        #   out_mode:  "master"    - speakers only (master)
+        #              "headphones" - master + pre-listen of the deck the crossfader is away from
+        #              "mixer"     - external mixer: deck 1 and deck 2 on separate outputs
+        # 1card+headphones / 1card+mixer split the stereo card in two mono outputs (L / R).
+        self.card_mode = "1card"
+        self.out_mode = "master"
+        self.cue_device: int | None = None
+        self.block_frames = BLOCK_FRAMES
+        self.latency = OUTPUT_LATENCY
+        self.wasapi_exclusive = False
+        self.cue_volume = 1.0    # pre-listen output level
+        self.cue_mix = 0.0       # 0 = pre-listen deck only, 1 = master only (headphone "cue mix")
+        self._cue_stream: sd.OutputStream | None = None
+        self._cue_ring = _Ring(SAMPLE_RATE, max_fill=BLOCK_FRAMES * 6)
+        self._bus: tuple | None = None   # (deck1, deck2, samples, master) of the last block
+        self._tone: dict[str, int] = {}  # route -> frames of test tone left
+        self._tone_phase = 0.0
+
+    # ---------- configuration ----------
+    VALID_CONFIGS = {
+        ("1card", "master"), ("1card", "headphones"), ("1card", "mixer"),
+        ("4ch", "master"), ("4ch", "headphones"), ("4ch", "mixer"),
+        ("2cards", "headphones"), ("2cards", "mixer"),
+    }
+
+    @property
+    def output_mode(self) -> str:
+        """Short legacy name of the configuration (kept for settings written by older versions)."""
+        return f"{self.card_mode}:{self.out_mode}"
+
+    @property
+    def cue_chan(self) -> int:
+        return 2 if self.crossfader < 0.5 else 1
+
+    def _open_stream(self, device, callback, channels: int = 2):
+        extra = None
+        if device is not None:
+            api = sd.query_hostapis(sd.query_devices(device)["hostapi"])["name"]
+            if "WASAPI" in api:
+                # Shared mode usually runs at 48 kHz: let WASAPI resample our 44.1 kHz.
+                # Exclusive mode bypasses the Windows mixer (lowest latency, card must do 44.1 kHz).
+                extra = (sd.WasapiSettings(exclusive=True) if self.wasapi_exclusive
+                         else sd.WasapiSettings(auto_convert=True))
+        return sd.OutputStream(
+            samplerate=SAMPLE_RATE,
+            channels=channels,
+            dtype="float32",
+            blocksize=self.block_frames,
+            latency=self.latency,
+            device=device,
+            extra_settings=extra,
+            callback=callback,
+        )
+
+    def start(self, device=None, card_mode: str | None = None, out_mode: str | None = None,
+              cue_device=None, mode: str | None = None):
+        """(Re)opens the sound card(s). `mode` accepts the legacy names stereo/split/dual."""
+        self.stop()
+        if mode is not None:
+            card_mode, out_mode = {
+                "stereo": ("1card", "master"), "split": ("1card", "headphones"), "dual": ("2cards", "headphones"),
+            }.get(mode, tuple(mode.split(":", 1)) if ":" in mode else ("1card", "master"))
+        if device is not None:
+            self.output_device = device
+        if card_mode is not None:
+            self.card_mode = card_mode
+        if out_mode is not None:
+            self.out_mode = out_mode
+        if cue_device is not None:
+            self.cue_device = cue_device
+        if (self.card_mode, self.out_mode) not in self.VALID_CONFIGS:
+            self.card_mode, self.out_mode = "1card", "master"
+        # The callback releases/re-acquires the GIL on every numpy call; with the
+        # default 5 ms switch interval a busy GUI thread starves it (measured:
+        # 27% of real time while repainting -> dropouts). 0.5 ms keeps it at 100%.
+        sys.setswitchinterval(GIL_SWITCH_INTERVAL)
+        self.last_error = ""
+        self._stream_channels = 4 if self.card_mode == "4ch" else 2
+        try:
+            self._stream = self._open_stream(self.output_device, self._callback, self._stream_channels)
+        except Exception as e:
+            # Fall back to a plain stereo stream on PortAudio's default device
+            self.last_error = str(e)
+            self.card_mode, self.out_mode, self._stream_channels = "1card", "master", 2
+            exclusive, self.wasapi_exclusive = self.wasapi_exclusive, False
+            try:
+                self._stream = self._open_stream(None, self._callback)
+            finally:
+                self.wasapi_exclusive = exclusive
+        if self.card_mode == "2cards":
+            try:
+                if self.cue_device is None or self.cue_device == self.output_device:
+                    raise RuntimeError("Choose a different second sound card")
+                self._cue_ring.clear()
+                self._cue_stream = self._open_stream(self.cue_device, self._cue_callback)
+            except Exception as e:
+                self.last_error = f"Sound card 2: {e}"
+                self.card_mode, self.out_mode = "1card", "master"
+                self._cue_stream = None
+        self._stream.start()
+        if self._cue_stream is not None:
+            self._cue_stream.start()
+
+    def stop(self):
+        for attr in ("_stream", "_cue_stream"):
+            s = getattr(self, attr)
+            if s is not None:
+                try:
+                    s.stop()
+                    s.close()
+                finally:
+                    setattr(self, attr, None)
+
+    @property
+    def output_latency_ms(self) -> float:
+        return float(self._stream.latency) * 1000.0 if self._stream is not None else 0.0
+
+    def play_test_tone(self, route: str, seconds: float = 1.0):
+        """Beeps on one route ('a' = master/deck 1 output, 'b' = pre-listen/deck 2 output)."""
+        self._tone[route] = int(seconds * SAMPLE_RATE)
+
+    def _tone_block(self, route: str, frames: int) -> np.ndarray | None:
+        left = self._tone.get(route, 0)
+        if left <= 0:
+            return None
+        n = min(frames, left)
+        t = (self._tone_phase + np.arange(frames)) / SAMPLE_RATE
+        tone = (0.25 * np.sin(2 * np.pi * (880.0 if route == "b" else 440.0) * t)).astype(np.float32)
+        tone[n:] = 0.0
+        self._tone[route] = left - n
+        return np.column_stack([tone, tone])
+
+    def _routes(self, frames: int) -> tuple[np.ndarray, np.ndarray | None]:
+        """Renders one block and returns the stereo signals of output A and output B."""
+        master = self.mix_block(frames)
+        bus = self._bus
+        if bus is None or bus[0].shape[0] != frames:
+            d1 = d2 = smp = np.zeros((frames, 2), dtype=np.float32)
+        else:
+            d1, d2, smp, _ = bus
+        if self.out_mode == "master":
+            a, b = master, None
+        elif self.out_mode == "headphones":
+            cue = d2 if self.cue_chan == 2 else d1
+            m = float(self.cue_mix)
+            b = np.tanh((cue * (1.0 - m) + master * m) * float(self.cue_volume))
+            a = master
+        else:  # external mixer: each deck pre-crossfader on its own output; samples on both
+            a = np.tanh(d1 + smp)
+            b = np.tanh(d2 + smp)
+        for route, sig in (("a", a), ("b", b)):
+            tone = self._tone_block(route, frames)
+            if tone is not None and sig is not None:
+                sig = sig + tone
+                if route == "a":
+                    a = sig
+                else:
+                    b = sig
+        if self._tone:
+            self._tone_phase += frames
+        return a, b
+
+    def _callback(self, outdata, frames, time_info, status):
+        if status.output_underflow:
+            self.underflows += 1
+        try:
+            a, b = self._routes(frames)
+            if self.card_mode == "4ch" and outdata.shape[1] >= 4:
+                outdata[:, 0:2] = a
+                outdata[:, 2:4] = b if b is not None else 0.0
+            elif self.card_mode == "2cards":
+                outdata[:] = a
+                self._cue_ring.push(b if b is not None else np.zeros_like(a))
+            elif b is None:
+                outdata[:] = a
+            else:  # one stereo card split in two mono outputs: L = A, R = B
+                outdata[:, 0] = 0.5 * (a[:, 0] + a[:, 1])
+                outdata[:, 1] = 0.5 * (b[:, 0] + b[:, 1])
+        except Exception as e:  # never let an exception kill the stream
+            self.last_error = repr(e)
+            outdata.fill(0)
+
+    def _cue_callback(self, outdata, frames, time_info, status):
+        try:
+            outdata[:] = self._cue_ring.pop(frames)
+        except Exception as e:
+            self.last_error = repr(e)
+            outdata.fill(0)
+
+    def trigger_sample(self, path: str, volume: float = 0.85, pad_idx: int = -1):
+        if not os.path.isfile(path):
+            return
+        data = self._sample_cache.get(path)
+        if data is None:
+            try:
+                data, _ = decode_audio_file(path)
+                self._sample_cache[path] = data
+            except Exception:
+                return
+        with self._sample_lock:
+            self._active_samples.append(SampleVoice(data, volume=volume, pad_idx=pad_idx))
+
+    def magic_sync(self, chan: int):
+        """Exact AtomixMP3 'Magic' (Beatmix!) button: matches BPM and aligns beat phase."""
+        other = 2 if chan == 1 else 1
+        d = self.decks[chan]
+        o = self.decks[other]
+        if d.samples is None or o.samples is None or d.bpm <= 0 or o.bpm <= 0:
+            return
+        target_bpm = o.effective_bpm(self.pitch_range)
+        needed_ratio = target_bpm / d.bpm
+        delta = needed_ratio - 1.0
+        new_pitch = 0.5 + (delta / (2.0 * self.pitch_range))
+        with d.lock:
+            d.pitch = float(np.clip(new_pitch, 0.0, 1.0))
+            # Align beat phase
+            if self.auto_sync:
+                target_phase = o.beat_phase()
+                cur_phase = d.beat_phase()
+                diff = target_phase - cur_phase
+                if diff > 0.5:
+                    diff -= 1.0
+                elif diff < -0.5:
+                    diff += 1.0
+                beat_samples = (60.0 / d.bpm) * SAMPLE_RATE
+                d.pos = float(np.clip(d.pos + diff * beat_samples, 0.0, len(d.samples) - 1))
+
+    def trigger_automix(self):
+        """Smoothly crossfades to the opposite deck and starts it if paused."""
+        if self.automix_active:
+            self.automix_active = False
+            return
+        self._automix_target = 1.0 if self.crossfader < 0.5 else 0.0
+        target_deck = 2 if self._automix_target > 0.5 else 1
+        d = self.decks[target_deck]
+        if d.samples is not None and not d.playing:
+            if self.auto_bpm:
+                self.magic_sync(target_deck)
+            d.playing = True
+        self.automix_active = True
+
+    def start_recording(self, path: str):
+        with self._rec_lock:
+            self.rec_path = path
+            self._rec_split_idx = 0
+            self.rec_frames = 0
+            if self.rec_autostart and not (self.decks[1].playing or self.decks[2].playing):
+                self.rec_waiting = True
+                self.recording = False
+            else:
+                self._open_wav(path)
+                self.recording = True
+                self.rec_waiting = False
+
+    def _open_wav(self, path: str):
+        if self._rec_wf is not None:
+            self._rec_wf.close()
+        wf = wave.open(path, "wb")
+        wf.setnchannels(2)
+        wf.setsampwidth(2)
+        wf.setframerate(SAMPLE_RATE)
+        self._rec_wf = wf
+        self.rec_frames = 0
+
+    def split_recording(self):
+        with self._rec_lock:
+            if not self.recording or not self.rec_path:
+                return
+            self._rec_split_idx += 1
+            base, ext = os.path.splitext(self.rec_path)
+            new_path = f"{base}{self._rec_split_idx:03d}{ext or '.wav'}"
+            self._open_wav(new_path)
+
+    def stop_recording(self):
+        with self._rec_lock:
+            self.recording = False
+            self.rec_waiting = False
+            if self._rec_wf is not None:
+                self._rec_wf.close()
+                self._rec_wf = None
+
+    def _xf_gains(self) -> tuple[float, float]:
+        x = float(np.clip(self.crossfader, 0.0, 1.0))
+        if self.crossfader_mode == "Cut":
+            g1 = 1.0 if x < 0.92 else max(0.0, (1.0 - x) / 0.08)
+            g2 = 1.0 if x > 0.08 else max(0.0, x / 0.08)
+            return g1, g2
+        elif self.crossfader_mode == "Full":
+            g1 = 1.0 if x <= 0.5 else max(0.0, (1.0 - x) * 2.0)
+            g2 = 1.0 if x >= 0.5 else max(0.0, x * 2.0)
+            return g1, g2
+        else:  # Smooth (equal-power)
+            return math.cos(x * math.pi * 0.5), math.sin(x * math.pi * 0.5)
+
+    def mix_block(self, frames: int) -> np.ndarray:
+        """Renders `frames` stereo frames; returns float32 array shape (frames, 2)."""
+        # Advance automix crossfader if active
+        if self.automix_active:
+            step = (frames / float(SAMPLE_RATE)) / max(self.mix_length_sec, 1.0)
+            if self._automix_target > self.crossfader:
+                self.crossfader = min(self._automix_target, self.crossfader + step)
+            else:
+                self.crossfader = max(self._automix_target, self.crossfader - step)
+            if abs(self.crossfader - self._automix_target) < 1e-4:
+                self.automix_active = False
+
+        g1, g2 = self._xf_gains()
+        r1 = self.decks[1].render(frames, self.pitch_range, self.eq_enabled, self.master_tempo)
+        r2 = self.decks[2].render(frames, self.pitch_range, self.eq_enabled, self.master_tempo)
+        mix = r1 * g1 + r2 * g2
+        smp_bus = np.zeros((frames, 2), dtype=np.float32)
+
+        # Mix active sampler voices
+        with self._sample_lock:
+            for i in range(12):
+                self.sample_levels[i] *= 0.72
+            if self._active_samples:
+                still = []
+                for v in self._active_samples:
+                    rem = len(v.data) - v.pos
+                    take = min(frames, rem)
+                    if take > 0:
+                        seg = v.data[v.pos : v.pos + take] * v.volume
+                        mix[:take] += seg
+                        smp_bus[:take] += seg
+                        if 0 <= v.pad_idx < 12:
+                            lvl = float(min(1.0, np.sqrt(np.mean(seg * seg)) * 3.2))
+                            if lvl > self.sample_levels[v.pad_idx]:
+                                self.sample_levels[v.pad_idx] = lvl
+                        v.pos += take
+                    if v.pos < len(v.data):
+                        still.append(v)
+                self._active_samples = still
+
+        # Soft clip & convert to int16
+        mix = np.tanh(mix).astype(np.float32, copy=False)
+        self._bus = (r1, r2, smp_bus, mix)
+        self.master_level = float(min(1.0, np.sqrt(np.mean(mix * mix)) * 2.8))
+
+        # WAV Recording
+        with self._rec_lock:
+            if self.recording or self.rec_waiting:
+                pcm = (np.clip(mix, -1.0, 1.0) * 32767.0).astype(np.int16).tobytes()
+            if self.rec_waiting and (self.decks[1].playing or self.decks[2].playing):
+                self._open_wav(self.rec_path)
+                self.recording = True
+                self.rec_waiting = False
+            if self.recording and self._rec_wf is not None:
+                if self.rec_autocut:
+                    side = 1 if self.crossfader < 0.2 else (2 if self.crossfader > 0.8 else self._last_xf_side)
+                    if self._last_xf_side != 0 and side != self._last_xf_side:
+                        self._rec_split_idx += 1
+                        base, ext = os.path.splitext(self.rec_path)
+                        self._open_wav(f"{base}{self._rec_split_idx:03d}{ext or '.wav'}")
+                    self._last_xf_side = side
+                self._rec_wf.writeframesraw(pcm)
+                self.rec_frames += frames
+                self.rec_total_frames += frames
+
+        return mix

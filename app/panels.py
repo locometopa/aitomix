@@ -1,0 +1,2124 @@
+import collections
+import glob
+import json
+import os
+import random
+import shutil
+import threading
+import webbrowser
+from PySide6.QtCore import Qt, Signal, QObject, QMimeData, QUrl, QTimer, QVariantAnimation, QEasingCurve
+from PySide6.QtGui import QDrag, QImage, QPixmap, QColor, QPainter, QIcon
+from PySide6.QtWidgets import (
+    QToolTip,
+    QGridLayout,
+    QSlider,
+    QRadioButton,
+    QButtonGroup,
+    QWidget,
+    QStackedWidget,
+    QVBoxLayout,
+    QHBoxLayout,
+    QTreeWidget,
+    QTreeWidgetItem,
+    QTableWidget,
+    QTableWidgetItem,
+    QHeaderView,
+    QLineEdit,
+    QLabel,
+    QFileDialog,
+    QMenu,
+    QAbstractItemView,
+    QListWidget,
+    QListWidgetItem,
+    QDialog,
+    QComboBox,
+    QPushButton,
+    QMessageBox,
+    QInputDialog,
+    QCheckBox,
+)
+
+from audio_engine import list_output_devices, decode_audio_file, detect_bpm
+from paths import user_data_dir
+from version import APP_NAME, __version__
+from shortcuts import ShortcutConfigDialog
+
+AUDIO_EXTS = (".mp3", ".wav", ".wma", ".flac", ".ogg", ".m4a")
+CHROMA_RGB = (140, 98, 57)
+
+
+class BpmAnalyzer(QObject):
+    """Background BPM analysis for the track lists, with a persistent JSON cache.
+
+    Only ~60 s from the middle of each file are decoded, on a single daemon
+    thread, so browsing big folders never blocks the GUI or the audio.
+    Cache entries are keyed by path and invalidated when size/mtime change;
+    BPMs typed by the user ("Editar Bpm") are kept as manual overrides.
+    """
+
+    analyzed = Signal(str, float)
+
+    def __init__(self, cache_path: str):
+        super().__init__()
+        self.cache_path = cache_path
+        self._lock = threading.Lock()
+        self._cache: dict[str, dict] = {}
+        self._pending: collections.deque[str] = collections.deque()
+        self._queued: set[str] = set()
+        self._wake = threading.Event()
+        self._stop = False
+        self._dirty = 0
+        try:
+            with open(cache_path, "r", encoding="utf-8") as f:
+                self._cache = json.load(f)
+        except (OSError, ValueError):
+            self._cache = {}
+        self._thread = threading.Thread(target=self._run, name="bpm-analyzer", daemon=True)
+        self._thread.start()
+
+    @staticmethod
+    def _stamp(path: str) -> tuple[int, int] | None:
+        try:
+            st = os.stat(path)
+            return st.st_size, int(st.st_mtime)
+        except OSError:
+            return None
+
+    def get(self, path: str) -> float | None:
+        with self._lock:
+            e = self._cache.get(path)
+        if not e:
+            return None
+        if tuple(e.get("stamp", ())) != self._stamp(path):
+            return None
+        return float(e["bpm"])
+
+    def is_manual(self, path: str) -> bool:
+        with self._lock:
+            e = self._cache.get(path)
+        return bool(e and e.get("manual")) and self.get(path) is not None
+
+    def set(self, path: str, bpm: float, manual: bool = False):
+        stamp = self._stamp(path)
+        if stamp is None or bpm <= 0:
+            return
+        with self._lock:
+            old = self._cache.get(path)
+            if old and old.get("manual") and not manual and tuple(old.get("stamp", ())) == stamp:
+                return  # never overwrite a user-entered BPM with a detected one
+            self._cache[path] = {"bpm": round(float(bpm), 2), "stamp": list(stamp), "manual": manual}
+            self._dirty += 1
+        self.analyzed.emit(path, float(bpm))
+
+    def request(self, paths: list[str]):
+        """Queue files for analysis; the most recently requested go first."""
+        with self._lock:
+            for p in reversed(paths):
+                if p in self._queued:
+                    continue
+                e = self._cache.get(p)
+                if e and tuple(e.get("stamp", ())) == self._stamp(p):
+                    continue
+                self._pending.appendleft(p)
+                self._queued.add(p)
+        self._wake.set()
+
+    def _run(self):
+        while not self._stop:
+            self._wake.wait(1.0)
+            while not self._stop:
+                with self._lock:
+                    if not self._pending:
+                        self._wake.clear()
+                        break
+                    path = self._pending.popleft()
+                    self._queued.discard(path)
+                try:
+                    samples, _ = decode_audio_file(path, excerpt_sec=60.0)
+                    mono = 0.5 * (samples[:, 0] + samples[:, 1])
+                    bpm, _ = detect_bpm(mono)
+                except Exception:
+                    continue
+                self.set(path, bpm)
+                if self._dirty >= 10:
+                    self.save()
+
+    def save(self):
+        with self._lock:
+            data = dict(self._cache)
+            self._dirty = 0
+        try:
+            tmp = self.cache_path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(data, f, ensure_ascii=False, indent=0)
+            os.replace(tmp, self.cache_path)
+        except OSError:
+            pass
+
+    def shutdown(self):
+        self._stop = True
+        self._wake.set()
+        self.save()
+
+
+class UISpriteSheet:
+    """Loads original AtomixMP3 RT_BITMAP #198 with chroma-key transparency."""
+
+    def __init__(self, png_path: str):
+        img = QImage(png_path).convertToFormat(QImage.Format.Format_ARGB32)
+        w, h = img.width(), img.height()
+        cr, cg, cb = CHROMA_RGB
+        for y in range(h):
+            for x in range(w):
+                c = img.pixelColor(x, y)
+                if abs(c.red() - cr) <= 3 and abs(c.green() - cg) <= 3 and abs(c.blue() - cb) <= 3:
+                    img.setPixelColor(x, y, QColor(0, 0, 0, 0))
+        self.pixmap = QPixmap.fromImage(img)
+
+    def crop(self, x: int, y: int, w: int, h: int) -> QPixmap:
+        return self.pixmap.copy(x, y, w, h)
+
+    def circle_btn(self, idx: int, state: int = 0) -> QPixmap:
+        return self.crop(idx * 26, state * 26, 26, 26)
+
+    def file_circle_btn(self, state: int = 0) -> QPixmap:
+        """The 3 'Load Playlist' document-circle icons around x=390..442 in bmp_198."""
+        coords = [(390, 26), (416, 26), (390, 52)]
+        x, y = coords[state % 3]
+        return self.crop(x, y, 26, 26)
+
+    def small_icon_cd(self) -> QIcon:
+        return QIcon(self.crop(408, 0, 12, 12))
+
+    def small_icon_folder(self) -> QIcon:
+        return QIcon(self.crop(408, 12, 15, 13))
+
+    def start_rec(self, state: int = 0) -> QPixmap:
+        return self.crop(481, state * 26, 129, 26)
+
+    def stop_rec(self, state: int = 0) -> QPixmap:
+        return self.crop(610, state * 26, 129, 26)
+
+    def tab_playlist(self) -> QPixmap:
+        return self.crop(458, 0, 11, 58)
+
+    def tab_folders(self) -> QPixmap:
+        return self.crop(469, 0, 11, 58)
+
+    def vu_meter(self) -> QPixmap:
+        return self.crop(739, 0, 11, 90)
+
+    def tri_track(self) -> QPixmap:
+        return self.crop(751, 0, 27, 82)
+
+    def tri_thumb(self) -> QPixmap:
+        return self.crop(779, 0, 19, 14)
+
+    def gear_tile(self, active: bool, frame: int = 0) -> QPixmap:
+        idx = (2 if active else 0) + (frame % 2)
+        return self.crop(idx * 99, 90, 99, 115)
+
+
+class SpriteButton(QWidget):
+    """Original AtomixMP3 sprite button using bmp_198 normal/over/down states."""
+
+    clicked = Signal()
+    toggled = Signal(bool)
+    hovered = Signal()
+
+    def __init__(self, pm_norm: QPixmap, pm_over: QPixmap, pm_down: QPixmap,
+                 pm_sel: QPixmap | None = None, checkable: bool = False, tooltip: str = "", parent=None):
+        super().__init__(parent)
+        self.pm_norm = pm_norm
+        self.pm_over = pm_over
+        self.pm_down = pm_down
+        self.pm_sel = pm_sel
+        self.checkable = checkable
+        self.checked = False
+        self._hover = False
+        self._down = False
+        self.setFixedSize(pm_norm.size())
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.tt_key = _TOOLTIP_KEYS.get(tooltip)  # translated by AtomixBrowserPanels.retranslate
+        if tooltip:
+            self.setToolTip(tooltip)
+
+    def setChecked(self, val: bool):
+        self.checked = val
+        self.update()
+
+    def enterEvent(self, e):
+        self._hover = True
+        self.hovered.emit()
+        self.update()
+
+    def leaveEvent(self, e):
+        self._hover = False
+        self._down = False
+        self.update()
+
+    def mousePressEvent(self, e):
+        if e.button() == Qt.MouseButton.LeftButton:
+            self._down = True
+            self.update()
+
+    def mouseReleaseEvent(self, e):
+        if e.button() == Qt.MouseButton.LeftButton and self._down:
+            self._down = False
+            if self.rect().contains(e.position().toPoint()):
+                if self.checkable:
+                    self.checked = not self.checked
+                    self.toggled.emit(self.checked)
+                self.clicked.emit()
+            self.update()
+
+    def paintEvent(self, e):
+        p = QPainter(self)
+        if self._down:
+            pm = self.pm_down
+        elif self.checked and self.pm_sel is not None:
+            pm = self.pm_sel
+        elif self._hover:
+            pm = self.pm_over
+        else:
+            pm = self.pm_norm
+        p.drawPixmap(0, 0, pm)
+        p.end()
+
+
+class LiveVUMeter(QWidget):
+    """Animated vertical LED VU meter using the original bmp_198 VU sprite."""
+
+    def __init__(self, sheet: UISpriteSheet, always_visible_bg: bool = True, parent=None):
+        super().__init__(parent)
+        self.pm = sheet.vu_meter()
+        self.always_visible_bg = always_visible_bg
+        self.level = 0.0
+        self.setFixedSize(self.pm.size())
+
+    def setLevel(self, val: float):
+        self.level = max(0.0, min(1.0, val))
+        self.update()
+
+    def paintEvent(self, e):
+        p = QPainter(self)
+        if self.always_visible_bg:
+            p.setOpacity(0.95)
+            p.drawPixmap(0, 0, self.pm)
+            if self.level < 0.99:
+                # Dim unlit top portion when playing/idle
+                dim_h = int((1.0 - max(self.level, 0.0)) * self.height())
+                if dim_h > 0:
+                    p.setOpacity(0.55 if self.level > 0.02 else 0.0)
+                    p.fillRect(0, 0, self.width(), dim_h, QColor(12, 12, 32))
+        else:
+            p.fillRect(self.rect(), QColor(12, 12, 35, 180))
+            lit_h = int(self.level * self.height())
+            if lit_h > 0:
+                y = self.height() - lit_h
+                p.drawPixmap(0, y, self.pm, 0, y, self.width(), lit_h)
+        p.end()
+
+
+class TriSlider(QWidget):
+    """Original AtomixMP3 vertical triangular slider from bmp_198."""
+
+    valueChanged = Signal(float)
+
+    def __init__(self, sheet: UISpriteSheet, value: float = 0.5, parent=None):
+        super().__init__(parent)
+        self.track = sheet.tri_track()
+        self.thumb = sheet.tri_thumb()
+        self.value = value
+        self._drag = False
+        self.setFixedSize(27, 82)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+    def _set_from_y(self, y: float):
+        v = 1.0 - (y - 7.0) / max(1.0, self.height() - 14.0)
+        self.value = max(0.0, min(1.0, v))
+        self.valueChanged.emit(self.value)
+        self.update()
+
+    def mousePressEvent(self, e):
+        if e.button() == Qt.MouseButton.LeftButton:
+            self._drag = True
+            self._set_from_y(e.position().y())
+
+    def mouseMoveEvent(self, e):
+        if self._drag:
+            self._set_from_y(e.position().y())
+
+    def mouseReleaseEvent(self, e):
+        self._drag = False
+
+    def paintEvent(self, e):
+        p = QPainter(self)
+        p.drawPixmap(0, 0, self.track)
+        ty = int((1.0 - self.value) * (self.height() - self.thumb.height()))
+        tx = (self.width() - self.thumb.width()) // 2
+        p.drawPixmap(tx, ty, self.thumb)
+        p.end()
+
+
+class ClickableOptionRow(QWidget):
+    """Exact AtomixMP3 option row with aligned 'Name  : Value' (white -> yellow on hover)."""
+
+    clicked = Signal()
+
+    def __init__(self, name: str, value: str = "", name_w: int = 138, parent=None):
+        super().__init__(parent)
+        self._hover = False
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(2)
+
+        self.lbl_name = QLabel(name)
+        if value:
+            self.lbl_name.setFixedWidth(name_w)
+        lay.addWidget(self.lbl_name)
+
+        self.lbl_val = QLabel(value)
+        if value:
+            lay.addWidget(self.lbl_val, 1)
+        else:
+            self.lbl_val.setVisible(False)
+
+        self._refresh_style()
+
+    def setValue(self, value: str):
+        self.lbl_val.setText(value)
+
+    def setName(self, name: str):
+        self.lbl_name.setText(name)
+
+    def _refresh_style(self):
+        col = "#FFFF00" if self._hover else "#F0F0FF"
+        st = f"background: transparent; color: {col}; font-family: Tahoma; font-size: 12px; font-weight: bold;"
+        self.lbl_name.setStyleSheet(st)
+        self.lbl_val.setStyleSheet(st)
+
+    def enterEvent(self, e):
+        self._hover = True
+        self._refresh_style()
+
+    def leaveEvent(self, e):
+        self._hover = False
+        self._refresh_style()
+
+    def mousePressEvent(self, e):
+        if e.button() == Qt.MouseButton.LeftButton:
+            self.clicked.emit()
+
+
+def _fit_name_width(rows: list[ClickableOptionRow]):
+    """Aligns the ':' of a column of option rows to its longest (translated) name."""
+    if not rows:
+        return
+    fm = rows[0].lbl_name.fontMetrics()
+    w = max(fm.horizontalAdvance(r.lbl_name.text()) for r in rows) + 8
+    for r in rows:
+        r.lbl_name.setFixedWidth(w)
+
+
+# SpriteButton default (Spanish) tooltip -> <ToolTips> category/key in the language files
+_TOOLTIP_KEYS = {
+    "Únicamente las canciones nuevas": ("SubButtons", "OnlyNew"),
+    "Mix Automático": ("SubButtons", "AutoMix"),
+    "Orden Aleatorio": ("SubButtons", "Shuffle"),
+    "Cargar Playlist (.m3u)": ("SubButtons", "Load"),
+    "Guardar Playlist (.m3u)": ("SubButtons", "Save"),
+    "Bloquear el panel": ("SubButtons", "Lock"),
+    "Escanear Discos Duros": ("SubButtons", "ScanHD"),
+    "Escanear CDs": ("SubButtons", "ScanCD"),
+    "Borrar CDs": ("SubButtons", "DeleteCD"),
+    "Iniciar/Parar la grabación": ("SubButtons", "Record"),
+    "Partir a otra pista": ("SubButtons", "Cut"),
+    "Cargar un sample": ("SubButtons", "LoadSample"),
+    "Cargar una librería de Efectos": ("SubButtons", "LoadEffect"),
+}
+
+# The few strings this replica adds that the original language files don't have
+_EXTRA_STRINGS = {
+    "LoadDeck1": {"Español": "Cargar en Plato 1", "English": "Load on Deck 1", "Français": "Charger sur la Platine 1", "German": "Auf Deck 1 laden"},
+    "LoadDeck2": {"Español": "Cargar en Plato 2", "English": "Load on Deck 2", "Français": "Charger sur la Platine 2", "German": "Auf Deck 2 laden"},
+    "CheckUpdates": {"Español": "Buscar actualizaciones...", "English": "Check for updates...",
+                     "Français": "Rechercher des mises à jour...", "German": "Nach Updates suchen..."},
+    "AddPlaylist": {"Español": "Añadir a Playlist", "English": "Add to Playlist", "Français": "Ajouter à la Playlist", "German": "Zur Playlist hinzufügen"},
+}
+
+
+def extra_string(lang, key: str) -> str:
+    d = _EXTRA_STRINGS[key]
+    return d.get(lang.lang_name if lang else "Español", d["Español"])
+
+
+# ---------- Classic Win32-style Dialogs ----------
+
+class SoundConfigDialog(QDialog):
+    """Sound configuration as in the original: top row = sound card(s), bottom row = outputs.
+
+    Plus what a modern card setup needs: per-output device selection, buffer size,
+    WASAPI exclusive mode, pre-listen level / cue mix, and test tones.
+    """
+
+    CARDS = [("1card", "bmp_200.png", "1 tarjeta"), ("4ch", "bmp_201.png", "1 tarjeta multicanal (4 salidas)"),
+             ("2cards", "bmp_202.png", "2 tarjetas")]
+    OUTPUTS = [("master", "bmp_203.png", "Solo altavoces"), ("headphones", "bmp_204.png", "Altavoces + auriculares"),
+               ("mixer", "bmp_205.png", "Mesa de mezclas externa")]
+    BUFFERS = [(256, "256 (5,8 ms)"), (512, "512 (11,6 ms)"), (1024, "1024 (23 ms)"), (2048, "2048 (46 ms)")]
+
+    def __init__(self, engine, ui_dir: str, lang=None, parent=None):
+        super().__init__(parent)
+        self.engine = engine
+        w = (lambda k, d: lang.win("SoundConfig", k, d)) if lang else (lambda k, d: d)
+        self.setWindowTitle(w("Title", "Elija su configuración"))
+        self.setMinimumWidth(560)
+        lay = QVBoxLayout(self)
+
+        self.card_group = QButtonGroup(self)
+        self.out_group = QButtonGroup(self)
+        for group, items, current in ((self.card_group, self.CARDS, engine.card_mode),
+                                      (self.out_group, self.OUTPUTS, engine.out_mode)):
+            row = QHBoxLayout()
+            for i, (key, bmp, label) in enumerate(items):
+                col = QVBoxLayout()
+                pic = QLabel()
+                pm = QPixmap(os.path.join(ui_dir, bmp))
+                if not pm.isNull():
+                    pic.setPixmap(pm)
+                pic.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                pic.setCursor(Qt.CursorShape.PointingHandCursor)
+                rb = QRadioButton(label)
+                group.addButton(rb, i)
+                pic.mousePressEvent = lambda e, rb=rb: rb.setChecked(True)
+                col.addWidget(pic)
+                col.addWidget(rb, 0, Qt.AlignmentFlag.AlignHCenter)
+                row.addLayout(col)
+                if key == current:
+                    rb.setChecked(True)
+            if group.checkedId() < 0:
+                group.button(0).setChecked(True)
+            lay.addLayout(row)
+
+        self.lbl_desc = QLabel()
+        self.lbl_desc.setWordWrap(True)
+        self.lbl_desc.setStyleSheet("font-weight: bold; padding: 4px;")
+        lay.addWidget(self.lbl_desc)
+
+        devs = list_output_devices(with_channels=True)  # [(index, label, max channels)]
+        grid = QGridLayout()
+        self.lbl_dev1 = QLabel(w("Label1", "Tarjeta de sonido") + ":")
+        self.cmb_dev = QComboBox()
+        self.lbl_dev2 = QLabel(w("Label2", "Tarjeta de sonido 2") + ":")
+        self.cmb_dev2 = QComboBox()
+        for dev_idx, label, ch in devs:
+            self.cmb_dev.addItem(f"{label} · {ch} canales", (dev_idx, ch))
+            self.cmb_dev2.addItem(f"{label} · {ch} canales", (dev_idx, ch))
+        self._select(self.cmb_dev, engine.output_device)
+        self._select(self.cmb_dev2, engine.cue_device)
+        self.btn_test_a = QPushButton("Probar")
+        self.btn_test_b = QPushButton("Probar")
+        self.btn_test_a.clicked.connect(lambda: self._test("a"))
+        self.btn_test_b.clicked.connect(lambda: self._test("b"))
+        grid.addWidget(self.lbl_dev1, 0, 0)
+        grid.addWidget(self.cmb_dev, 0, 1)
+        grid.addWidget(self.btn_test_a, 0, 2)
+        grid.addWidget(self.lbl_dev2, 1, 0)
+        grid.addWidget(self.cmb_dev2, 1, 1)
+        grid.addWidget(self.btn_test_b, 1, 2)
+        grid.setColumnStretch(1, 1)
+
+        grid.addWidget(QLabel("Buffer (muestras):"), 2, 0)
+        self.cmb_buf = QComboBox()
+        for n, label in self.BUFFERS:
+            self.cmb_buf.addItem(label, n)
+        self.cmb_buf.setCurrentIndex(max(0, self.cmb_buf.findData(engine.block_frames)))
+        grid.addWidget(self.cmb_buf, 2, 1)
+        self.chk_excl = QCheckBox("WASAPI exclusivo (mínima latencia; la tarjeta queda solo para AITOMIX)")
+        self.chk_excl.setChecked(engine.wasapi_exclusive)
+        grid.addWidget(self.chk_excl, 3, 0, 1, 3)
+
+        self.lbl_cue_vol = QLabel("Volumen PreEscucha:")
+        self.sld_cue_vol = QSlider(Qt.Orientation.Horizontal)
+        self.sld_cue_vol.setRange(0, 100)
+        self.sld_cue_vol.setValue(int(engine.cue_volume * 100))
+        self.sld_cue_vol.valueChanged.connect(lambda v: setattr(engine, "cue_volume", v / 100.0))
+        self.lbl_cue_mix = QLabel("Mezcla PreEscucha / Master:")
+        self.sld_cue_mix = QSlider(Qt.Orientation.Horizontal)
+        self.sld_cue_mix.setRange(0, 100)
+        self.sld_cue_mix.setValue(int(engine.cue_mix * 100))
+        self.sld_cue_mix.valueChanged.connect(lambda v: setattr(engine, "cue_mix", v / 100.0))
+        grid.addWidget(self.lbl_cue_vol, 4, 0)
+        grid.addWidget(self.sld_cue_vol, 4, 1, 1, 2)
+        grid.addWidget(self.lbl_cue_mix, 5, 0)
+        grid.addWidget(self.sld_cue_mix, 5, 1, 1, 2)
+        lay.addLayout(grid)
+
+        lat = engine.output_latency_ms
+        self.lbl_status = QLabel()
+        self.lbl_status.setWordWrap(True)
+        status = f"Latencia actual: {lat:.0f} ms · Cortes de audio desde el arranque: {engine.underflows}" if lat else ""
+        if engine.last_error:
+            status += f"\nÚltimo error: {engine.last_error}"
+        self.lbl_status.setText(status)
+        lay.addWidget(self.lbl_status)
+
+        btns = QHBoxLayout()
+        btns.addStretch()
+        b_apply = QPushButton("Aplicar")
+        b_ok = QPushButton(w("OK", "OK"))
+        b_cancel = QPushButton(w("Cancel", "Cancelar"))
+        b_apply.clicked.connect(self._apply)
+        b_ok.clicked.connect(lambda: self._apply() and self.accept())
+        b_cancel.clicked.connect(self.reject)
+        for b in (b_apply, b_ok, b_cancel):
+            btns.addWidget(b)
+        lay.addLayout(btns)
+
+        self.card_group.idToggled.connect(lambda *_: self._sync())
+        self.out_group.idToggled.connect(lambda *_: self._sync())
+        self._sync()
+
+    @staticmethod
+    def _select(cmb: QComboBox, dev_idx):
+        for i in range(cmb.count()):
+            if cmb.itemData(i)[0] == dev_idx:
+                cmb.setCurrentIndex(i)
+                return
+
+    def _choice(self) -> tuple[str, str]:
+        return self.CARDS[self.card_group.checkedId()][0], self.OUTPUTS[self.out_group.checkedId()][0]
+
+    _DESCRIPTIONS = {
+        ("1card", "master"): "Master en estéreo por la tarjeta.",
+        ("1card", "headphones"): "Una tarjeta partida en dos: Izquierdo = Master (mono), Derecho = PreEscucha (mono).",
+        ("1card", "mixer"): "Una tarjeta partida en dos: Izquierdo = Plato 1, Derecho = Plato 2 (mono, sin crossfader).",
+        ("4ch", "master"): "Master en estéreo por las salidas 1-2.",
+        ("4ch", "headphones"): "Salidas 1-2 = Master, salidas 3-4 = PreEscucha (ambas en estéreo).",
+        ("4ch", "mixer"): "Salidas 1-2 = Plato 1, salidas 3-4 = Plato 2 (estéreo, sin crossfader).",
+        ("2cards", "headphones"): "Tarjeta 1 = Master, Tarjeta 2 = PreEscucha.",
+        ("2cards", "mixer"): "Tarjeta 1 = Plato 1, Tarjeta 2 = Plato 2 (sin crossfader).",
+    }
+
+    def _sync(self):
+        card, out = self._choice()
+        valid = (card, out) in self.engine.VALID_CONFIGS
+        self.lbl_desc.setText(self._DESCRIPTIONS.get((card, out), "") if valid else
+                              "¡Configuración inválida! Con 2 tarjetas elija auriculares o mesa de mezclas.")
+        two = card == "2cards"
+        self.lbl_dev2.setEnabled(two)
+        self.cmb_dev2.setEnabled(two)
+        self.btn_test_b.setEnabled(out != "master")
+        self.btn_test_b.setText("Probar" if two else "Probar salida 2")
+        cue = out == "headphones"
+        for wdg in (self.lbl_cue_vol, self.sld_cue_vol, self.lbl_cue_mix, self.sld_cue_mix):
+            wdg.setEnabled(cue)
+
+    def _apply(self) -> bool:
+        card, out = self._choice()
+        if (card, out) not in self.engine.VALID_CONFIGS:
+            QMessageBox.warning(self, "AITOMIX", self.lbl_desc.text())
+            return False
+        dev, ch = self.cmb_dev.currentData() or (None, 2)
+        dev2 = (self.cmb_dev2.currentData() or (None, 2))[0] if card == "2cards" else None
+        if card == "4ch" and ch < 4:
+            QMessageBox.warning(self, "AITOMIX", "La tarjeta elegida no tiene 4 salidas.")
+            return False
+        if card == "2cards" and dev2 == dev:
+            QMessageBox.warning(self, "AITOMIX", "Elija dos tarjetas de sonido distintas.")
+            return False
+        e = self.engine
+        e.block_frames = self.cmb_buf.currentData()
+        e.latency = max(0.01, 2.5 * e.block_frames / 44100.0)
+        e.wasapi_exclusive = self.chk_excl.isChecked()
+        try:
+            e.start(dev, card_mode=card, out_mode=out, cue_device=dev2)
+        except Exception as ex:
+            QMessageBox.warning(self, "AITOMIX", f"No se pudo abrir la tarjeta:\n{ex}")
+            return False
+        lat = e.output_latency_ms
+        self.lbl_status.setText(f"Latencia actual: {lat:.0f} ms" + (f"\nAviso: {e.last_error}" if e.last_error else ""))
+        if e.last_error:
+            QMessageBox.warning(self, "AITOMIX", e.last_error)
+        self._select(self.cmb_dev, e.output_device)
+        return True
+
+    def _test(self, route: str):
+        self.engine.play_test_tone(route, 1.0)
+
+
+class SkinConfigDialog(QDialog):
+    def __init__(self, skins_dir: str, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Seleccionar una skin")
+        self.setFixedSize(320, 260)
+        self.selected_xml = ""
+        lay = QVBoxLayout(self)
+
+        self.lst = QListWidget()
+        for xml in sorted(glob.glob(os.path.join(skins_dir, "*.xml"))):
+            it = QListWidgetItem(os.path.splitext(os.path.basename(xml))[0])
+            it.setData(Qt.ItemDataRole.UserRole, xml)
+            self.lst.addItem(it)
+        self.lst.itemDoubleClicked.connect(lambda _: self._ok())
+        lay.addWidget(self.lst)
+
+        btns = QHBoxLayout()
+        b_browse = QPushButton("Buscar .xml...")
+        b_browse.clicked.connect(self._browse)
+        b_ok = QPushButton("OK")
+        b_ok.clicked.connect(self._ok)
+        btns.addWidget(b_browse)
+        btns.addStretch()
+        btns.addWidget(b_ok)
+        lay.addLayout(btns)
+
+    def _browse(self):
+        fn, _ = QFileDialog.getOpenFileName(self, "Seleccionar una skin", "", "Atomix Skin (*.xml)")
+        if fn:
+            self.selected_xml = fn
+            self.accept()
+
+    def _ok(self):
+        it = self.lst.currentItem()
+        if it:
+            self.selected_xml = it.data(Qt.ItemDataRole.UserRole)
+        self.accept()
+
+
+class ScanHDDialog(QDialog):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Búsqueda automática de ficheros MP3 en el Disco Duro")
+        self.setFixedSize(360, 180)
+        self.chosen_folder = ""
+        lay = QVBoxLayout(self)
+        lay.addWidget(QLabel("Búsqueda de:"))
+        for lbl in ("Ficheros MP3", "Ficheros WAV", "Ficheros WMA"):
+            c = QCheckBox(lbl)
+            c.setChecked(True)
+            lay.addWidget(c)
+        btns = QHBoxLayout()
+        btns.addStretch()
+        b_ok = QPushButton("Elegir carpeta y escanear...")
+        b_ok.clicked.connect(self._pick)
+        b_cancel = QPushButton("Cancelar")
+        b_cancel.clicked.connect(self.reject)
+        btns.addWidget(b_ok)
+        btns.addWidget(b_cancel)
+        lay.addLayout(btns)
+
+    def _pick(self):
+        f = QFileDialog.getExistingDirectory(self, "Seleccionar carpeta a escanear")
+        if f:
+            self.chosen_folder = f
+            self.accept()
+
+
+# ---------- Smooth Animated Hover-Activated Side Drawers ----------
+
+class SmoothHoverDrawer(QWidget):
+    """
+    Smooth sliding AtomixMP3 side drawer (220ms EaseOutCubic animation):
+      - Collapsed: shows only the 11x58 vertical tab ('FOLDERS' on left, 'PLAYLIST' on right).
+      - Hover over tab: smoothly animates open!
+      - Mouse leaves drawer: smoothly animates closed unless locked with its padlock button.
+    """
+
+    def __init__(self, side: str, tab_pm: QPixmap, lock_btn: SpriteButton, content: QWidget, expanded_w: int = 275, parent=None):
+        super().__init__(parent)
+        self.side = side
+        self.collapsed_w = 13
+        self.expanded_w = expanded_w
+        self.lock_btn = lock_btn
+        self.content = content
+        self._target_open = False
+
+        self.tab_btn = SpriteButton(tab_pm, tab_pm, tab_pm, tooltip="Pasar el ratón para abrir")
+        self.tab_btn.hovered.connect(self.open_drawer)
+        self.tab_btn.clicked.connect(self.toggle_drawer)
+
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+
+        tab_wrap = QVBoxLayout()
+        tab_wrap.setContentsMargins(0, 0, 0, 0)
+        tab_wrap.addStretch()
+        tab_wrap.addWidget(self.tab_btn)
+        tab_wrap.addStretch()
+
+        if side == "left":
+            lay.addWidget(self.content, 1)
+            lay.addLayout(tab_wrap)
+        else:
+            lay.addLayout(tab_wrap)
+            lay.addWidget(self.content, 1)
+
+        self.content.setVisible(False)
+        self.setFixedWidth(self.collapsed_w)
+
+        self._anim = QVariantAnimation(self)
+        self._anim.setDuration(220)
+        self._anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._anim.valueChanged.connect(self._on_anim_val)
+        self._anim.finished.connect(self._on_anim_done)
+
+        self._close_timer = QTimer(self)
+        self._close_timer.setSingleShot(True)
+        self._close_timer.timeout.connect(self._check_close)
+
+    def _on_anim_val(self, val):
+        w = int(val)
+        self.setFixedWidth(w)
+        is_open = w > self.collapsed_w + 6
+        self.content.setVisible(is_open)
+        self.tab_btn.setVisible(not is_open)
+
+    def _on_anim_done(self):
+        if not self._target_open:
+            self.content.setVisible(False)
+            self.tab_btn.setVisible(True)
+            self.setFixedWidth(self.collapsed_w)
+
+    def open_drawer(self):
+        self._close_timer.stop()
+        if self._target_open and self.width() >= self.expanded_w:
+            return
+        self._target_open = True
+        self.content.setVisible(True)
+        self._anim.stop()
+        self._anim.setStartValue(self.width())
+        self._anim.setEndValue(self.expanded_w)
+        self._anim.start()
+
+    def close_drawer(self):
+        if self.lock_btn.checked:
+            return
+        if not self._target_open and self.width() <= self.collapsed_w:
+            return
+        self._target_open = False
+        self._anim.stop()
+        self._anim.setStartValue(self.width())
+        self._anim.setEndValue(self.collapsed_w)
+        self._anim.start()
+
+    def toggle_drawer(self):
+        if self._target_open:
+            self.lock_btn.setChecked(False)
+            self.close_drawer()
+        else:
+            self.open_drawer()
+
+    def enterEvent(self, e):
+        self._close_timer.stop()
+
+    def leaveEvent(self, e):
+        if not self.lock_btn.checked:
+            self._close_timer.start(260)
+
+    def _check_close(self):
+        if not self.underMouse() and not self.lock_btn.checked:
+            self.close_drawer()
+
+
+class DraggableTrackTable(QTableWidget):
+    """Transparent AtomixMP3 track list matching original framed header & CD icons."""
+
+    load_requested = Signal(str, int)
+    add_playlist_requested = Signal(str)
+    bpm_edited = Signal(str, float)
+
+    def __init__(self, cd_icon: QIcon, parent=None):
+        super().__init__(parent)
+        self.cd_icon = cd_icon
+        self.lang = None  # set by AtomixBrowserPanels.retranslate
+        self.setDragEnabled(True)
+        self.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.verticalHeader().setVisible(False)
+        self.verticalHeader().setDefaultSectionSize(17)
+        self.setShowGrid(False)
+        self.setFrameShape(QTableWidget.Shape.NoFrame)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.viewport().setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.customContextMenuRequested.connect(self._on_context_menu)
+        self.cellDoubleClicked.connect(self._on_double_click)
+
+    def _selected_path(self) -> str:
+        row = self.currentRow()
+        if row < 0:
+            return ""
+        it = self.item(row, 0)
+        return it.data(Qt.ItemDataRole.UserRole) if it else ""
+
+    def startDrag(self, supportedActions):
+        path = self._selected_path()
+        if not path:
+            return
+        drag = QDrag(self)
+        mime = QMimeData()
+        mime.setUrls([QUrl.fromLocalFile(path)])
+        mime.setText(path)
+        drag.setMimeData(mime)
+        drag.exec(Qt.DropAction.CopyAction)
+
+    def _on_double_click(self, row, col):
+        path = self._selected_path()
+        if path:
+            self.load_requested.emit(path, 0)
+
+    def _on_context_menu(self, pos):
+        row = self.currentRow()
+        path = self._selected_path()
+        if not path or row < 0:
+            return
+        menu = QMenu(self)
+        cm = (lambda k, d: self.lang.data.get("ContextMenu", {}).get(k, d)) if self.lang else (lambda k, d: d)
+        a1 = menu.addAction(extra_string(self.lang, "LoadDeck1"))
+        a2 = menu.addAction(extra_string(self.lang, "LoadDeck2"))
+        ap = menu.addAction(extra_string(self.lang, "AddPlaylist"))
+        menu.addSeparator()
+        a_bpm = menu.addAction(cm("EditBpm", "Editar Bpm"))
+        a_com = menu.addAction(cm("EditComment", "Editar Comentario"))
+        a_ren = menu.addAction(cm("Rename", "Renombrar"))
+        a_cpy = menu.addAction(cm("CopyTo", "Copiar a") + "...")
+        act = menu.exec(self.viewport().mapToGlobal(pos))
+        if act == a1:
+            self.load_requested.emit(path, 1)
+        elif act == a2:
+            self.load_requested.emit(path, 2)
+        elif act == ap:
+            self.add_playlist_requested.emit(path)
+        elif act == a_bpm and self.columnCount() > 2:
+            cur = self.item(row, 2).text() if self.item(row, 2) else ""
+            val, ok = QInputDialog.getText(self, "BPM", "BPM:", text=cur)
+            if ok:
+                try:
+                    bpm = float(val.replace(",", "."))
+                except ValueError:
+                    bpm = 0.0
+                if 40.0 <= bpm <= 250.0:
+                    self.setItem(row, 2, QTableWidgetItem(f"{bpm:.1f}"))
+                    self.bpm_edited.emit(path, bpm)
+                else:
+                    QMessageBox.warning(self, "BPM", "Introduzca un valor entre 40 y 250.")
+        elif act == a_com and self.columnCount() > 3:
+            cur = self.item(row, 3).text() if self.item(row, 3) else ""
+            val, ok = QInputDialog.getText(self, "Comentario", "Comentario:", text=cur)
+            if ok:
+                self.setItem(row, 3, QTableWidgetItem(val))
+        elif act == a_ren:
+            cur = os.path.basename(path)
+            val, ok = QInputDialog.getText(self, "Nombre del fichero", "Nuevo nombre:", text=cur)
+            if ok and val and val != cur:
+                new_p = os.path.join(os.path.dirname(path), val)
+                try:
+                    os.rename(path, new_p)
+                    self.item(row, 0).setText(os.path.splitext(val)[0])
+                    self.item(row, 0).setData(Qt.ItemDataRole.UserRole, new_p)
+                except OSError as e:
+                    QMessageBox.warning(self, "Error", str(e))
+        elif act == a_cpy:
+            dst = QFileDialog.getExistingDirectory(self, "Seleccione donde quiere copiar esta canción")
+            if dst:
+                try:
+                    shutil.copy2(path, os.path.join(dst, os.path.basename(path)))
+                except OSError as e:
+                    QMessageBox.warning(self, "Error", str(e))
+
+
+# ---------- Exact Sample Strip (1 of 12 vertical columns) ----------
+
+class SampleStripWidget(QWidget):
+    """Matches Screenshot 3: 1 of 12 vertical sample strips (pad + num + eject + VU + TriSlider)."""
+
+    def __init__(self, idx: int, path: str, sheet: UISpriteSheet, on_play, on_load, parent=None):
+        super().__init__(parent)
+        self.idx = idx
+        self.path = path
+        self.volume = 0.85
+        self.on_play = on_play
+        self.on_load = on_load
+
+        self.setStyleSheet("QWidget#stripFrame { border: 1px solid #535393; background: transparent; }")
+        self.setObjectName("stripFrame")
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(2, 3, 2, 3)
+        lay.setSpacing(3)
+
+        # Top clickable pad box
+        self.empty_text = "(Vacío)"
+        name = os.path.splitext(os.path.basename(path))[0] if path else self.empty_text
+        self.pad = QLabel(name)
+        self.pad.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.pad.setWordWrap(True)
+        self.pad.setFixedHeight(104)
+        self.pad.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.pad.setStyleSheet(
+            "border: 1px solid #535393; background: rgba(35, 35, 78, 70); color: #F0F0FF; font-size: 11px;"
+        )
+        self.pad.mousePressEvent = lambda e: self.on_play(self.idx, self.volume)
+        lay.addWidget(self.pad)
+
+        # Middle row: number (1..12) + Eject/Load circle button (idx=14)
+        mid = QHBoxLayout()
+        mid.setContentsMargins(2, 0, 0, 0)
+        mid.setSpacing(2)
+        num = QLabel(str(idx + 1))
+        num.setStyleSheet("border: none; color: #F0F0FF; font-weight: bold; font-size: 11px;")
+        mid.addWidget(num)
+        mid.addStretch()
+        b_load = SpriteButton(
+            sheet.circle_btn(14, 0), sheet.circle_btn(14, 1), sheet.circle_btn(14, 2),
+            tooltip="Cargar un sample"
+        )
+        b_load.clicked.connect(lambda: self.on_load(self.idx))
+        mid.addWidget(b_load)
+        lay.addLayout(mid)
+
+        # Bottom row: VU meter + TriSlider
+        bot = QHBoxLayout()
+        bot.setContentsMargins(2, 0, 2, 0)
+        bot.setSpacing(4)
+        self.vu = LiveVUMeter(sheet, always_visible_bg=True)
+        self.slider = TriSlider(sheet, self.volume)
+        self.slider.valueChanged.connect(lambda v: setattr(self, "volume", v))
+        bot.addWidget(self.vu)
+        bot.addWidget(self.slider)
+        lay.addLayout(bot)
+
+    def set_sample(self, path: str):
+        self.path = path
+        self.pad.setText(os.path.splitext(os.path.basename(path))[0] if path else self.empty_text)
+
+    def set_empty_text(self, text: str):
+        self.empty_text = text
+        if not self.path:
+            self.pad.setText(text)
+
+
+# ---------- Exact Effect Column (1 of 6: 3 for Deck 1 + 3 for Deck 2) ----------
+
+# Built-in effects: key -> (display name, Deck attributes driven by the TriSliders)
+EFFECTS: dict[str, tuple[str, tuple[str, ...]]] = {
+    "brake": ("Brake", ("fx_brake_rate",)),
+    "flanger": ("Flanger", ("fx_flanger_depth", "fx_flanger_rate")),
+    "overloop": ("Over-Loop", ("fx_overloop_len", "fx_overloop_mix")),
+    "echo": ("Echo", ("fx_echo_feedback", "fx_echo_time")),
+    "filter": ("Filter", ("fx_filter_cutoff", "fx_filter_reso")),
+}
+
+
+class EffectColumnWidget(QWidget):
+    """Matches Screenshot 4: Framed gear tile + Name + Eject button + 1 or 2 TriSliders.
+
+    The column is a slot bound to one deck; its eject button swaps the effect in
+    the slot (the original loaded effect DLLs here; we offer the built-in ones).
+    The gear tile always mirrors the deck's real effect state.
+    """
+
+    def __init__(self, deck, effect: str, sheet: UISpriteSheet, siblings: list, parent=None):
+        super().__init__(parent)
+        self.sheet = sheet
+        self.deck = deck
+        self.effect = effect
+        self.siblings = siblings  # the other slots of the same deck
+        self.active = False
+        self.frame = 0
+        self.setObjectName("fxCol")
+        self.setStyleSheet("QWidget#fxCol { border: 1px solid #535393; background: transparent; }")
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(4, 4, 4, 4)
+        lay.setSpacing(3)
+
+        # Framed gear tile
+        self.gear_lbl = QLabel()
+        self.gear_lbl.setFixedSize(99, 115)
+        self.gear_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.gear_lbl.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.gear_lbl.setStyleSheet("border: 1px solid #535393; background: transparent;")
+        self.gear_lbl.mousePressEvent = lambda e: self._toggle()
+        self._update_gear()
+        g_row = QHBoxLayout()
+        g_row.addStretch()
+        g_row.addWidget(self.gear_lbl)
+        g_row.addStretch()
+        lay.addLayout(g_row)
+
+        # Name + Eject button (idx=14)
+        mid = QHBoxLayout()
+        mid.setContentsMargins(4, 0, 2, 0)
+        self.name_lbl = QLabel()
+        self.name_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.name_lbl.setStyleSheet("border: none; color: #F0F0FF; font-size: 11px;")
+        mid.addWidget(self.name_lbl, 1)
+        b_load = SpriteButton(
+            sheet.circle_btn(14, 0), sheet.circle_btn(14, 1), sheet.circle_btn(14, 2),
+            tooltip="Cargar una librería de Efectos"
+        )
+        b_load.clicked.connect(self._choose_effect)
+        self.b_load = b_load
+        mid.addWidget(b_load)
+        lay.addLayout(mid)
+
+        # 1 or 2 TriSliders
+        s_row = QHBoxLayout()
+        s_row.setSpacing(14)
+        s_row.addStretch()
+        self.sliders = [TriSlider(sheet, 0.5), TriSlider(sheet, 0.5)]
+        for i, s in enumerate(self.sliders):
+            s.valueChanged.connect(lambda v, i=i: self._on_param(i, v))
+            s_row.addWidget(s)
+        s_row.addStretch()
+        lay.addLayout(s_row)
+        self._bind()
+
+    def _bind(self):
+        name, params = EFFECTS[self.effect]
+        self.name_lbl.setText(name)
+        for i, s in enumerate(self.sliders):
+            if i < len(params):
+                s.value = float(getattr(self.deck, params[i]))
+                s.setVisible(True)
+                s.update()
+            else:
+                s.setVisible(False)
+
+    def _on_param(self, i: int, v: float):
+        params = EFFECTS[self.effect][1]
+        if i < len(params):
+            setattr(self.deck, params[i], v)
+
+    def set_effect(self, effect: str):
+        if effect == self.effect or effect not in EFFECTS:
+            return
+        if getattr(self.deck, f"fx_{self.effect}", False):
+            self.deck.set_effect(self.effect, False)
+        self.effect = effect
+        self._bind()
+        self.tick()
+
+    def _choose_effect(self):
+        used = {s.effect for s in self.siblings if s is not self}
+        menu = QMenu(self)
+        for key, (name, _) in EFFECTS.items():
+            a = menu.addAction(name)
+            a.setCheckable(True)
+            a.setChecked(key == self.effect)
+            a.setEnabled(key not in used)
+            a.setData(key)
+        act = menu.exec(self.b_load.mapToGlobal(self.b_load.rect().bottomLeft()))
+        if act is not None:
+            self.set_effect(act.data())
+
+    def _toggle(self):
+        self.deck.set_effect(self.effect, not getattr(self.deck, f"fx_{self.effect}", False))
+        self.tick()
+
+    def tick(self):
+        on = bool(getattr(self.deck, f"fx_{self.effect}", False))
+        if on:
+            self.frame = (self.frame + 1) % 2
+        if on or on != self.active:
+            self.active = on
+            self._update_gear()
+
+    def _update_gear(self):
+        self.gear_lbl.setPixmap(self.sheet.gear_tile(self.active, self.frame))
+
+
+# ---------- Main 6-Panel Container ----------
+
+class AtomixBrowserPanels(QStackedWidget):
+    load_track = Signal(str, int)
+    skin_changed = Signal(str)
+    language_changed = Signal(str)
+    options_changed = Signal()
+    automix_toggled = Signal(bool)
+    check_updates_requested = Signal()
+
+    def __init__(self, engine, lang, assets_dir: str, browser_spec, parent=None):
+        super().__init__(parent)
+        self.engine = engine
+        self.lang = lang
+        self.assets_dir = assets_dir
+        self.ui_dir = os.path.join(assets_dir, "UI")
+        self.spec = browser_spec
+        self.sheet = UISpriteSheet(os.path.join(self.ui_dir, "bmp_198.png"))
+
+        self.all_indexed_tracks: list[str] = []
+        self.playlist: list[str] = []
+        self.history: list[str] = []
+        self._amix_btns: list[SpriteButton] = []
+        self._bpm_tables: list[DraggableTrackTable] = []
+
+        self.bpm = BpmAnalyzer(os.path.join(user_data_dir(), "bpm_cache.json"))
+        self.bpm.analyzed.connect(self._on_bpm_analyzed)
+
+        # Option values are language-neutral <Options> keys (see _build_config_panel)
+        self.opt_scratch = "Enabled"     # Enabled / Hold / Disabled
+        self.opt_mix_start = "Cue"       # Cue / FirstBeat / Start
+        self.opt_mix_end = "LastBeat"    # LastBeat / End / Cue1
+        self.opt_security = "Ask"        # None / Ask / Always
+        self.lang_path = ""
+        self.shortcut_map = None  # set by the main window (shortcuts.ShortcutMap)
+        self.opt_charts = True
+        self.opt_tooltips = True
+        self.opt_multi_instance = False
+
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self._apply_skin_style()
+
+        self._build_files_panel()
+        self._build_search_panel()
+        self._build_samples_panel()
+        self._build_effects_panel()
+        self._build_record_panel()
+        self._build_config_panel()
+
+        self._ui_timer = QTimer(self)
+        self._ui_timer.timeout.connect(self._on_tick)
+        self._ui_timer.start(90)
+
+        sample_songs = os.path.join(self.assets_dir, "Sample Songs")
+        if os.path.isdir(sample_songs):
+            self._populate_track_table(self.files_table, sample_songs)
+            self._index_folder(sample_songs)
+
+        self.apply_scratch_mode()
+        self.retranslate()
+
+    def apply_skin(self, browser_spec):
+        """Re-styles the browser panels with a new skin's <browser> colours/fonts."""
+        self.spec = browser_spec
+        self._apply_skin_style()
+
+    def _apply_skin_style(self):
+        fg = self.spec.text_color
+        sel = self.spec.selected_color
+        ov = self.spec.over_color
+        self.setStyleSheet(
+            f"""
+            QWidget {{
+                background: transparent;
+                color: {fg};
+                font-family: "{self.spec.font}";
+                font-size: 12px;
+            }}
+            QTreeWidget, QTableWidget, QListWidget {{
+                background: transparent;
+                color: {fg};
+                border: none;
+                selection-background-color: {sel};
+                selection-color: #ffffff;
+            }}
+            QTreeWidget::item:hover, QTableWidget::item:hover, QListWidget::item:hover {{
+                color: {ov};
+            }}
+            QHeaderView {{
+                background: transparent;
+            }}
+            QHeaderView::section {{
+                background: transparent;
+                color: #B8B8E0;
+                border: 1px solid {sel};
+                padding: 1px 4px;
+                font-weight: normal;
+            }}
+            QLineEdit {{
+                background: transparent;
+                color: {fg};
+                border: 1px solid {sel};
+                padding: 1px 4px;
+            }}
+            QScrollBar:vertical {{
+                background: transparent;
+                width: 11px;
+            }}
+            QScrollBar::handle:vertical {{
+                background: {self.spec.widget_color};
+                min-height: 18px;
+                border: 1px solid {sel};
+            }}
+            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{
+                height: 0px;
+            }}
+            """
+        )
+
+    def _make_playlist_drawer(self) -> SmoothHoverDrawer:
+        """Builds the exact right-edge PLAYLIST drawer (Screenshot 1): vertical icon column + Título/Autor table."""
+        pl_content = QWidget()
+        pl_content.setStyleSheet("background: rgba(24, 24, 58, 195); border-left: 1px solid #535393;")
+        outer = QHBoxLayout(pl_content)
+        outer.setContentsMargins(2, 2, 2, 2)
+        outer.setSpacing(3)
+
+        # Vertical icon column on left edge of Playlist (matching Screenshot 1 exactly!)
+        vbar = QVBoxLayout()
+        vbar.setSpacing(4)
+        b_star = SpriteButton(
+            self.sheet.circle_btn(7, 0), self.sheet.circle_btn(7, 1), self.sheet.circle_btn(7, 2),
+            pm_sel=self.sheet.circle_btn(11, 0), checkable=True, tooltip="Únicamente las canciones nuevas"
+        )
+        b_amix = SpriteButton(
+            self.sheet.circle_btn(5, 0), self.sheet.circle_btn(5, 1), self.sheet.circle_btn(5, 2),
+            pm_sel=self.sheet.circle_btn(13, 0), checkable=True, tooltip="Mix Automático"
+        )
+        b_amix.toggled.connect(self._on_amix_toggled)
+        self._amix_btns.append(b_amix)
+        b_shuf = SpriteButton(
+            self.sheet.circle_btn(8, 0), self.sheet.circle_btn(8, 1), self.sheet.circle_btn(8, 2),
+            tooltip="Orden Aleatorio"
+        )
+        b_shuf.clicked.connect(self._shuffle_playlist)
+        b_load = SpriteButton(
+            self.sheet.file_circle_btn(0), self.sheet.file_circle_btn(1), self.sheet.file_circle_btn(2),
+            tooltip="Cargar Playlist (.m3u)"
+        )
+        b_load.clicked.connect(self._load_m3u)
+        b_save = SpriteButton(
+            self.sheet.circle_btn(6, 0), self.sheet.circle_btn(6, 1), self.sheet.circle_btn(6, 2),
+            tooltip="Guardar Playlist (.m3u)"
+        )
+        b_save.clicked.connect(self._save_m3u)
+        btn_lock = SpriteButton(
+            self.sheet.circle_btn(0, 0), self.sheet.circle_btn(0, 1), self.sheet.circle_btn(0, 2),
+            pm_sel=self.sheet.circle_btn(12, 0), checkable=True, tooltip="Bloquear el panel"
+        )
+
+        vbar.addWidget(b_star)
+        vbar.addSpacing(14)
+        vbar.addWidget(b_amix)
+        vbar.addWidget(b_shuf)
+        vbar.addWidget(b_load)
+        vbar.addWidget(b_save)
+        vbar.addStretch()
+        vbar.addWidget(btn_lock)
+        outer.addLayout(vbar)
+
+        # Playlist Table (Título | Autor)
+        pl_table = DraggableTrackTable(self.sheet.small_icon_cd())
+        pl_table.setColumnCount(2)
+        pl_table.setHorizontalHeaderLabels(["Título", "Autor"])
+        pl_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        pl_table.setColumnWidth(1, 95)
+        pl_table.load_requested.connect(self.load_track.emit)
+        pl_table.bpm_edited.connect(lambda p, v: self.bpm.set(p, v, manual=True))
+        outer.addWidget(pl_table, 1)
+
+        drawer = SmoothHoverDrawer("right", self.sheet.tab_playlist(), btn_lock, pl_content, 275)
+        drawer._pl_table = pl_table  # type: ignore
+        return drawer
+
+    # ---------- 0: FILES (Screenshot 1) ----------
+    def _build_files_panel(self):
+        w = QWidget()
+        lay = QHBoxLayout(w)
+        lay.setContentsMargins(0, 2, 0, 2)
+        lay.setSpacing(2)
+
+        # Left Folders drawer: Tree + right vertical bar (Favorite top, Lock bottom)
+        fld_content = QWidget()
+        fld_content.setStyleSheet("background: rgba(24, 24, 58, 195); border-right: 1px solid #535393;")
+        fl = QHBoxLayout(fld_content)
+        fl.setContentsMargins(2, 2, 2, 2)
+        fl.setSpacing(2)
+
+        self.folder_tree = QTreeWidget()
+        self.folder_tree.setHeaderHidden(True)
+        self.folder_tree.setFrameShape(QTreeWidget.Shape.NoFrame)
+        self.folder_tree.setIndentation(12)
+        self._populate_folders()
+        self.folder_tree.itemClicked.connect(self._on_folder_clicked)
+        self.folder_tree.itemExpanded.connect(self._on_folder_expanded)
+        fl.addWidget(self.folder_tree, 1)
+
+        fbar = QVBoxLayout()
+        fbar.setSpacing(4)
+        b_open = SpriteButton(
+            self.sheet.circle_btn(1, 0), self.sheet.circle_btn(1, 1), self.sheet.circle_btn(1, 2),
+            tooltip="Abrir carpeta..."
+        )
+        b_open.clicked.connect(self._browse_folder)
+        self.btn_lock_fld = SpriteButton(
+            self.sheet.circle_btn(0, 0), self.sheet.circle_btn(0, 1), self.sheet.circle_btn(0, 2),
+            pm_sel=self.sheet.circle_btn(12, 0), checkable=True, tooltip="Bloquear el panel"
+        )
+        fbar.addWidget(b_open)
+        fbar.addStretch()
+        fbar.addWidget(self.btn_lock_fld)
+        fl.addLayout(fbar)
+
+        self.folders_drawer = SmoothHoverDrawer("left", self.sheet.tab_folders(), self.btn_lock_fld, fld_content, 175)
+        lay.addWidget(self.folders_drawer)
+
+        # Center Track Table
+        self.files_table = DraggableTrackTable(self.sheet.small_icon_cd())
+        self.files_table.setColumnCount(4)
+        self.files_table.setHorizontalHeaderLabels([
+            self.lang.get("Columns", "Title", "Título"),
+            self.lang.get("Columns", "Author", "Autor"),
+            self.lang.get("Columns", "Bpm", "Bpm"),
+            self.lang.get("Columns", "Comment", "Comentario"),
+        ])
+        self.files_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        self.files_table.setColumnWidth(1, 95)
+        self.files_table.setColumnWidth(2, 42)
+        self.files_table.setColumnWidth(3, 68)
+        self.files_table.load_requested.connect(self.load_track.emit)
+        self.files_table.add_playlist_requested.connect(self.add_to_playlist)
+        self.files_table.bpm_edited.connect(lambda p, v: self.bpm.set(p, v, manual=True))
+        self._bpm_tables.append(self.files_table)
+        lay.addWidget(self.files_table, 1)
+
+        # Right Playlist drawer
+        self.playlist_drawer = self._make_playlist_drawer()
+        lay.addWidget(self.playlist_drawer)
+
+        self.addWidget(w)
+
+    def _add_folder_node(self, parent, label: str, path: str) -> QTreeWidgetItem:
+        it = QTreeWidgetItem([label])
+        it.setIcon(0, self.sheet.small_icon_folder())
+        it.setData(0, Qt.ItemDataRole.UserRole, path)
+        it.setData(0, Qt.ItemDataRole.UserRole + 1, False)  # loaded flag
+        # Add dummy child so '+' expander appears if folder has subdirectories
+        try:
+            with os.scandir(path) as entries:
+                if any(e.is_dir(follow_symlinks=False) for e in entries):
+                    it.addChild(QTreeWidgetItem(["..."]))
+        except OSError:
+            pass
+        if isinstance(parent, QTreeWidget):
+            parent.addTopLevelItem(it)
+        else:
+            parent.addChild(it)
+        return it
+
+    def _populate_folders(self):
+        self.folder_tree.clear()
+        roots = [
+            ("Escritorio", os.path.expanduser("~/Desktop")),
+            ("sample songs", os.path.join(self.assets_dir, "Sample Songs")),
+            ("Samples", os.path.join(self.assets_dir, "Samples")),
+            ("Música", os.path.expanduser("~/Music")),
+            ("Descargas", os.path.expanduser("~/Downloads")),
+        ]
+        # Add available Windows drives (C:\, D:\, etc.)
+        for letter in "CDEFGHIJKLMNOPQRSTUVWXYZ":
+            drv = f"{letter}:\\"
+            if os.path.isdir(drv):
+                roots.append((f"Disco ({letter}:)", drv))
+
+        for label, path in roots:
+            if os.path.isdir(path):
+                self._add_folder_node(self.folder_tree, label, path)
+
+    def _on_folder_expanded(self, item: QTreeWidgetItem):
+        if item.data(0, Qt.ItemDataRole.UserRole + 1):
+            return
+        path = item.data(0, Qt.ItemDataRole.UserRole)
+        item.setData(0, Qt.ItemDataRole.UserRole + 1, True)
+        item.takeChildren()
+        if not path or not os.path.isdir(path):
+            return
+        try:
+            subdirs = sorted(
+                (e.name, e.path)
+                for e in os.scandir(path)
+                if e.is_dir(follow_symlinks=False) and not e.name.startswith(".")
+            )
+            for name, sub_path in subdirs:
+                self._add_folder_node(item, name, sub_path)
+        except OSError:
+            pass
+
+    def _on_folder_clicked(self, item: QTreeWidgetItem, col: int):
+        path = item.data(0, Qt.ItemDataRole.UserRole)
+        if path and os.path.isdir(path):
+            self._populate_track_table(self.files_table, path)
+            self._index_folder(path)
+
+    def _browse_folder(self):
+        folder = QFileDialog.getExistingDirectory(self, "Seleccionar carpeta de música")
+        if folder:
+            it = self._add_folder_node(self.folder_tree, os.path.basename(folder) or folder, folder)
+            self.folder_tree.setCurrentItem(it)
+            self._populate_track_table(self.files_table, folder)
+            self._index_folder(folder)
+
+    def _index_folder(self, folder: str):
+        existing = set(self.all_indexed_tracks)
+        try:
+            for fn in os.listdir(folder):
+                if fn.lower().endswith(AUDIO_EXTS):
+                    full = os.path.join(folder, fn)
+                    if full not in existing:
+                        self.all_indexed_tracks.append(full)
+                        existing.add(full)
+        except OSError:
+            pass
+
+    def _populate_track_table(self, table: DraggableTrackTable, folder: str):
+        files = []
+        try:
+            for fn in sorted(os.listdir(folder)):
+                if fn.lower().endswith(AUDIO_EXTS):
+                    files.append(os.path.join(folder, fn))
+        except OSError:
+            pass
+        self._fill_table_with_paths(table, files)
+
+    def _fill_table_with_paths(self, table: DraggableTrackTable, paths: list[str], show_path: bool = False):
+        table.setRowCount(len(paths))
+        cd_ico = self.sheet.small_icon_cd()
+        for r, p in enumerate(paths):
+            base = os.path.splitext(os.path.basename(p))[0]
+            if " - " in base:
+                author, title = base.split(" - ", 1)
+            else:
+                author, title = "", base
+            it0 = QTableWidgetItem(cd_ico, title.strip())
+            it0.setData(Qt.ItemDataRole.UserRole, p)
+            table.setItem(r, 0, it0)
+            table.setItem(r, 1, QTableWidgetItem(author.strip()))
+            if table.columnCount() >= 3:
+                if show_path:
+                    table.setItem(r, 2, QTableWidgetItem(os.path.dirname(p)))
+                else:
+                    bpm = self.bpm.get(p)
+                    table.setItem(r, 2, QTableWidgetItem(f"{bpm:.1f}" if bpm else ""))
+            if table.columnCount() >= 4:
+                table.setItem(r, 3, QTableWidgetItem(""))
+        if table in self._bpm_tables and not show_path:
+            self.bpm.request(paths)
+
+    def _on_bpm_analyzed(self, path: str, bpm: float):
+        for table in self._bpm_tables:
+            for r in range(table.rowCount()):
+                it = table.item(r, 0)
+                if it is not None and it.data(Qt.ItemDataRole.UserRole) == path:
+                    table.setItem(r, 2, QTableWidgetItem(f"{bpm:.1f}"))
+
+    # ---------- AutoMix playlist hooks (driven by the main window) ----------
+    def _on_amix_toggled(self, on: bool):
+        self.set_automix_checked(on)
+        self.automix_toggled.emit(on)
+
+    def set_automix_checked(self, on: bool):
+        for b in self._amix_btns:
+            if b.checked != on:
+                b.setChecked(on)
+
+    def pop_next_track(self) -> str | None:
+        """Removes and returns the next playable playlist entry (queue order)."""
+        while self.playlist:
+            p = self.playlist.pop(0)
+            if os.path.isfile(p):
+                self._sync_playlist_tables()
+                return p
+        self._sync_playlist_tables()
+        return None
+
+    def note_played(self, path: str):
+        self.history.append(path)
+
+    def _sync_playlist_tables(self):
+        for drawer in (self.playlist_drawer, self.search_playlist_drawer):
+            self._fill_table_with_paths(drawer._pl_table, self.playlist)  # type: ignore
+
+    def add_to_playlist(self, path: str):
+        self.playlist.append(path)
+        self._sync_playlist_tables()
+        self.playlist_drawer.open_drawer()
+
+    def _shuffle_playlist(self):
+        if len(self.playlist) < 2:
+            return
+        random.shuffle(self.playlist)
+        self._sync_playlist_tables()
+
+    def _load_m3u(self):
+        fn, _ = QFileDialog.getOpenFileName(self, "Cargar una Playlist", "", "Playlist (*.m3u *.pls)")
+        if not fn:
+            return
+        base_dir = os.path.dirname(fn)
+        with open(fn, "r", encoding="utf-8", errors="replace") as f:
+            for line in f:
+                s = line.strip()
+                if not s or s.startswith("#"):
+                    continue
+                p = s if os.path.isabs(s) else os.path.join(base_dir, s)
+                if os.path.isfile(p):
+                    self.playlist.append(p)
+        self._sync_playlist_tables()
+
+    def _save_m3u(self):
+        if not self.playlist:
+            return
+        fn, _ = QFileDialog.getSaveFileName(self, "Guardar una Playlist", "", "Playlist (*.m3u)")
+        if fn:
+            with open(fn, "w", encoding="utf-8") as f:
+                f.write("#EXTM3U\n")
+                for p in self.playlist:
+                    f.write(p + "\n")
+
+    # ---------- 1: SEARCH (Screenshot 2) ----------
+    def _build_search_panel(self):
+        w = QWidget()
+        outer = QHBoxLayout(w)
+        outer.setContentsMargins(4, 4, 0, 2)
+        outer.setSpacing(2)
+
+        main_col = QVBoxLayout()
+        main_col.setSpacing(6)
+
+        top = QHBoxLayout()
+        top.setSpacing(4)
+        b_hd = SpriteButton(
+            self.sheet.circle_btn(2, 0), self.sheet.circle_btn(2, 1), self.sheet.circle_btn(2, 2),
+            tooltip="Escanear Discos Duros"
+        )
+        b_hd.clicked.connect(self._scan_hd_dialog)
+        b_cd = SpriteButton(
+            self.sheet.circle_btn(3, 0), self.sheet.circle_btn(3, 1), self.sheet.circle_btn(3, 2),
+            tooltip="Escanear CDs"
+        )
+        b_del = SpriteButton(
+            self.sheet.circle_btn(4, 0), self.sheet.circle_btn(4, 1), self.sheet.circle_btn(4, 2),
+            tooltip="Borrar CDs"
+        )
+        top.addWidget(b_hd)
+        top.addWidget(b_cd)
+        top.addWidget(b_del)
+        top.addSpacing(42)
+
+        self.lbl_search = QLabel(self.lang.get("Others", "Search", "Buscar: "))
+        self.lbl_search.setStyleSheet("color: #B8B8E0;")
+        top.addWidget(self.lbl_search)
+        self.search_edit = QLineEdit()
+        self.search_edit.setFixedWidth(360)
+        self.search_edit.textChanged.connect(self._run_search)
+        top.addWidget(self.search_edit)
+        top.addStretch()
+        main_col.addLayout(top)
+
+        self.search_table = DraggableTrackTable(self.sheet.small_icon_cd())
+        self.search_table.setColumnCount(3)
+        self.search_table.setHorizontalHeaderLabels(["Título", "Autor", "Ruta de Acceso"])
+        self.search_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        self.search_table.setColumnWidth(1, 210)
+        self.search_table.setColumnWidth(2, 260)
+        self.search_table.load_requested.connect(self.load_track.emit)
+        self.search_table.add_playlist_requested.connect(self.add_to_playlist)
+        main_col.addWidget(self.search_table, 1)
+
+        outer.addLayout(main_col, 1)
+        self.search_playlist_drawer = self._make_playlist_drawer()
+        outer.addWidget(self.search_playlist_drawer)
+        self.addWidget(w)
+
+    def _scan_hd_dialog(self):
+        dlg = ScanHDDialog(self)
+        if dlg.exec() and dlg.chosen_folder:
+            existing = set(self.all_indexed_tracks)
+            for root_dir, _, files in os.walk(dlg.chosen_folder):
+                for fn in files:
+                    if fn.lower().endswith(AUDIO_EXTS):
+                        full = os.path.join(root_dir, fn)
+                        if full not in existing:
+                            self.all_indexed_tracks.append(full)
+                            existing.add(full)
+            self._run_search(self.search_edit.text())
+
+    def _run_search(self, query: str):
+        q = query.strip().lower()
+        hits = [p for p in self.all_indexed_tracks if not q or q in os.path.basename(p).lower()]
+        self._fill_table_with_paths(self.search_table, hits[:200], show_path=True)
+
+    # ---------- 2: SAMPLES (Screenshot 3 — 12 vertical mixer strips!) ----------
+    def _build_samples_panel(self):
+        w = QWidget()
+        lay = QHBoxLayout(w)
+        lay.setContentsMargins(2, 2, 2, 2)
+        lay.setSpacing(2)
+
+        samples_dir = os.path.join(self.assets_dir, "Samples")
+        # Exact original order from Screenshot 3!
+        orig_order = [
+            "scream.wav", "whistle.wav", "horn.wav", "siren.wav",
+            "alert.wav", "explode.wav", "bell.wav", "clap.wav",
+            "laugh.wav", "giddy laugh.wav", "whistle wolf.wav", "toilet.wav",
+        ]
+        self.sample_strips: list[SampleStripWidget] = []
+        for i, fname in enumerate(orig_order):
+            p = os.path.join(samples_dir, fname)
+            if not os.path.isfile(p):
+                p = ""
+            strip = SampleStripWidget(i, p, self.sheet, self._play_sample, self._load_custom_sample)
+            self.sample_strips.append(strip)
+            lay.addWidget(strip, 1)
+
+        self.addWidget(w)
+
+    def _play_sample(self, idx: int, volume: float):
+        p = self.sample_strips[idx].path
+        if p:
+            self.engine.trigger_sample(p, volume=volume, pad_idx=idx)
+
+    def _load_custom_sample(self, idx: int):
+        fn, _ = QFileDialog.getOpenFileName(self, "Cargar Sample", "", "Audio (*.wav *.mp3)")
+        if fn:
+            self.sample_strips[idx].set_sample(fn)
+
+    # ---------- 3: EFFECTS (Screenshot 4 — 3 Deck 1 + gap + 3 Deck 2) ----------
+    def _build_effects_panel(self):
+        w = QWidget()
+        lay = QHBoxLayout(w)
+        lay.setContentsMargins(2, 2, 2, 2)
+        lay.setSpacing(2)
+
+        self.fx_cols: list[EffectColumnWidget] = []
+
+        def make_deck_slots(chan: int):
+            siblings: list[EffectColumnWidget] = []
+            for effect in ("brake", "flanger", "overloop"):  # original default slots
+                col = EffectColumnWidget(self.engine.decks[chan], effect, self.sheet, siblings)
+                siblings.append(col)
+                self.fx_cols.append(col)
+                lay.addWidget(col, 1)
+
+        make_deck_slots(1)
+        # Center spacer column matching Screenshot 4
+        spacer = QWidget()
+        spacer.setFixedWidth(48)
+        spacer.setStyleSheet("border: 1px solid #535393; background: transparent;")
+        lay.addWidget(spacer)
+        make_deck_slots(2)
+
+        self.addWidget(w)
+
+    # ---------- 4: RECORD (Screenshot 5 — centered options + centered START RECORDING pill) ----------
+    def _build_record_panel(self):
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        lay.setContentsMargins(10, 10, 10, 10)
+        lay.setSpacing(6)
+
+        self.rec_path = os.path.join(os.path.expanduser("~/Desktop"), "atomix_mix.wav")
+        self.engine.rec_autostart = False
+
+        opts_wrap = QHBoxLayout()
+        opts_wrap.addStretch()
+        opts_col = QVBoxLayout()
+        opts_col.setSpacing(4)
+
+        self.row_rec_auto = ClickableOptionRow("Inicio Automático", ": Inactivo", 136)
+        self.row_rec_auto.clicked.connect(self._toggle_rec_autostart)
+        self.row_rec_cut = ClickableOptionRow("División Automática", ": Inactivo", 136)
+        self.row_rec_cut.clicked.connect(self._toggle_rec_autocut)
+        self.row_rec_file = ClickableOptionRow("Nombre del fichero", ": atomix_mix.wav", 136)
+        self.row_rec_file.clicked.connect(self._pick_rec_file)
+
+        opts_col.addWidget(self.row_rec_auto)
+        opts_col.addWidget(self.row_rec_cut)
+        opts_col.addWidget(self.row_rec_file)
+        opts_wrap.addLayout(opts_col)
+        opts_wrap.addStretch()
+        lay.addLayout(opts_wrap)
+
+        lay.addSpacing(18)
+
+        btn_row = QHBoxLayout()
+        btn_row.addStretch()
+        self.btn_start_rec = SpriteButton(
+            self.sheet.start_rec(0), self.sheet.start_rec(1), self.sheet.start_rec(2),
+            tooltip="Iniciar/Parar la grabación"
+        )
+        self.btn_start_rec.clicked.connect(self._start_rec)
+        self.btn_stop_rec = SpriteButton(
+            self.sheet.stop_rec(0), self.sheet.stop_rec(1), self.sheet.stop_rec(2),
+            tooltip="Iniciar/Parar la grabación"
+        )
+        self.btn_stop_rec.clicked.connect(self._stop_rec)
+        self.btn_stop_rec.setVisible(False)
+        self.btn_cut_rec = SpriteButton(
+            self.sheet.circle_btn(10, 0), self.sheet.circle_btn(10, 1), self.sheet.circle_btn(10, 2),
+            tooltip="Partir a otra pista"
+        )
+        self.btn_cut_rec.clicked.connect(self.engine.split_recording)
+        self.btn_cut_rec.setVisible(False)
+
+        btn_row.addWidget(self.btn_start_rec)
+        btn_row.addWidget(self.btn_stop_rec)
+        btn_row.addWidget(self.btn_cut_rec)
+        btn_row.addStretch()
+        lay.addLayout(btn_row)
+
+        self.lbl_rec_status = QLabel("")
+        self.lbl_rec_status.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.lbl_rec_status.setStyleSheet("color: #F0F0FF; font-weight: bold;")
+        lay.addWidget(self.lbl_rec_status)
+        lay.addStretch()
+        self.addWidget(w)
+
+    def _refresh_record_rows(self):
+        o = lambda k, d: self.lang.get("Options", k, d)
+        on, off = o("Enabled", ": Activo"), o("Disabled", ": Inactivo")
+        self.row_rec_auto.setName(o("AutoStart", "Inicio Automático").strip())
+        self.row_rec_auto.setValue(on if self.engine.rec_autostart else off)
+        self.row_rec_cut.setName(o("AutoCut", "División Automática").strip())
+        self.row_rec_cut.setValue(on if self.engine.rec_autocut else off)
+        self.row_rec_file.setName(o("RecordFile", "Nombre del fichero : ").strip().rstrip(":").strip())
+        self.row_rec_file.setValue(f": {os.path.basename(self.rec_path)}")
+        tt = lambda k: self.lang.tooltip("Options", k, "")
+        self.row_rec_auto.setToolTip(tt("AutoStart"))
+        self.row_rec_cut.setToolTip(tt("AutoCut"))
+        self.row_rec_file.setToolTip(tt("RecordFile"))
+        _fit_name_width([self.row_rec_auto, self.row_rec_cut, self.row_rec_file])
+
+    def _pick_rec_file(self):
+        title = self.lang.get("BrowserTitles", "SaveWav", "Guardar el mix")
+        fn, _ = QFileDialog.getSaveFileName(self, title, self.rec_path, "WavFile (*.wav)")
+        if fn:
+            self.rec_path = fn
+            self._refresh_record_rows()
+
+    def _toggle_rec_autostart(self):
+        self.engine.rec_autostart = not self.engine.rec_autostart
+        self._refresh_record_rows()
+
+    def _toggle_rec_autocut(self):
+        self.engine.rec_autocut = not self.engine.rec_autocut
+        self._refresh_record_rows()
+
+    def _start_rec(self):
+        self.engine.start_recording(self.rec_path)
+        self.btn_start_rec.setVisible(False)
+        self.btn_stop_rec.setVisible(True)
+        self.btn_cut_rec.setVisible(True)
+
+    def _stop_rec(self):
+        self.engine.stop_recording()
+        self.btn_stop_rec.setVisible(False)
+        self.btn_cut_rec.setVisible(False)
+        self.btn_start_rec.setVisible(True)
+        self.lbl_rec_status.setText("")
+
+    # ---------- 5: CONFIG / OPTIONS (Screenshot 6 — exact 9 / 7 / 6 columns + v2.3) ----------
+    # Option values are stored as language-neutral keys of the <Options> section
+    # (e.g. "Ask", "FirstBeat") and displayed through the current language file.
+    def _build_config_panel(self):
+        w = QWidget()
+        outer = QVBoxLayout(w)
+        outer.setContentsMargins(68, 22, 16, 4)
+        outer.setSpacing(0)
+
+        cols = QHBoxLayout()
+        cols.setSpacing(26)
+
+        def onoff(flag_fn):
+            return lambda: ("Enabled", ": Activo") if flag_fn() else ("Disabled", ": Inactivo")
+
+        e = self.engine
+        # (row key, <Options> name key, default name, value fn -> (key, default) | None, click handler, tooltip key)
+        col1 = [
+            ("scratch", "Scratch", "Scratch ", lambda: (self.opt_scratch, ""), self._cyc_scratch, "Scratch"),
+            ("master_tempo", "MasterTempo", "Master Tempo ", onoff(lambda: e.master_tempo), self._cyc_mtempo, "MasterTempo"),
+            ("pitch_range", "PitchRange", "Rango del Pitch ",
+             lambda: ("_8to8", ": -08% a +08%") if e.pitch_range < 0.2 else ("_34to34", ": -34% a +34%"), self._cyc_pitch, "PitchRange"),
+            ("crossfader", "Crossfader", "Crossfader ", lambda: (e.crossfader_mode, ""), self._cyc_xf, "Crossfader"),
+            ("eq", "Equalizer", "Ecualizador ", onoff(lambda: e.eq_enabled), self._cyc_eq, "Equalizer"),
+            ("security", "Security", "Seguridad ", lambda: (self.opt_security, ""), self._cyc_security, "Security"),
+            ("charts", "Charts", "Charts ", onoff(lambda: self.opt_charts), self._cyc_charts, "Charts"),
+            ("tooltips", "ToolTip", "Info-Burbujas ", onoff(lambda: self.opt_tooltips), self._cyc_tooltips, "ToolTip"),
+            ("multi", "MultiInstance", "Multi Instancia ", onoff(lambda: self.opt_multi_instance), self._cyc_multi, "MultiInstance"),
+        ]
+        col2 = [
+            ("auto_bpm", "AutoPitch", "Auto BPM ", onoff(lambda: e.auto_bpm), self._cyc_autobpm, "AutoPitch"),
+            ("auto_sync", "AutoSync", "Auto Sincronización ", onoff(lambda: e.auto_sync), self._cyc_autosync, "AutoBeat"),
+            ("auto_gain", "AutoLevel", "Auto Ganancia ", onoff(lambda: e.auto_gain), self._cyc_autogain, "AutoLevel"),
+            ("auto_reset", "AutoReset", "Auto Pitch-Reset ", onoff(lambda: e.auto_pitch_reset), self._cyc_autoreset, "AutoPitchReset"),
+            ("mix_start", "MixStart", "Inicio del AutoMix ", lambda: (self.opt_mix_start, ""), self._cyc_mixstart, "MixStart"),
+            ("mix_end", "MixEnd", "Fin del AutoMix ", lambda: (self.opt_mix_end, ""), self._cyc_mixend, "MixEnd"),
+            ("mix_len", "MixLength", "Duración del Mix ", self._mixlen_key, self._cyc_mixlen, "MixLength"),
+        ]
+        col3 = [
+            ("sound", "SoundConfig", "Configuración del Sonido...", None, self._open_sound_dialog, "SoundCard"),
+            ("skin", "Skins", "Cambiar Skin...", None, self._open_skin_dialog, "Skin"),
+            ("visuals", "Visuals", "Seleccionar Plugin Visual...", None, self._open_visuals_dialog, "Visuals"),
+            ("shortcuts", "Shortcuts", "Atajos de Teclado...", None, self._open_shortcuts_dialog, "Shortcuts"),
+            ("history", "History", "Historial...", None, self._save_history_dialog, "History"),
+            ("website", "WebSite", "Página Web...", None, lambda: webbrowser.open("https://www.virtualdj.com"), "WebSite"),
+            ("language", None, "Language", lambda: (None, f": {self.lang.lang_name}"), self._cyc_language, None),
+            ("updates", None, "Updates...", None, self.check_updates_requested.emit, None),
+        ]
+
+        self._opt_rows: dict[str, ClickableOptionRow] = {}
+        self._opt_defs: dict[str, tuple] = {}
+        self._opt_columns: list[list[str]] = []
+        for items, top_pad in [(col1, 0), (col2, 16), (col3, 22)]:
+            v = QVBoxLayout()
+            v.setSpacing(4)
+            if top_pad:
+                v.addSpacing(top_pad)
+            keys = []
+            for key, name_key, name_def, val_fn, cb, tt_key in items:
+                row = ClickableOptionRow(name_def.strip(), ": -" if val_fn else "", name_w=100)
+                if val_fn:
+                    row.clicked.connect(lambda c=cb, k=key: (c(), self._refresh_option_row(k)))
+                else:
+                    row.clicked.connect(cb)
+                self._opt_rows[key] = row
+                self._opt_defs[key] = (name_key, name_def, val_fn, tt_key)
+                keys.append(key)
+                v.addWidget(row)
+            v.addStretch()
+            cols.addLayout(v)
+            self._opt_columns.append(keys)
+
+        cols.addStretch()
+        outer.addLayout(cols, 1)
+
+        # Bottom-right version badge 'v2.3'
+        ver_row = QHBoxLayout()
+        ver_row.addStretch()
+        v_lbl = QLabel(f"{APP_NAME} {__version__}  ·  AtomixMP3 v2.3")
+        v_lbl.setStyleSheet("color: #B8B8E0; font-weight: bold; font-size: 11px;")
+        ver_row.addWidget(v_lbl)
+        outer.addLayout(ver_row)
+
+        self.addWidget(w)
+
+    def _mixlen_key(self):
+        sec = int(self.engine.mix_length_sec)
+        if sec <= 0:
+            return ("NoMix", ": Sin Mix")
+        return (f"_{sec}s", f": {sec:02d} segundos")
+
+    def _refresh_option_row(self, key: str):
+        name_key, name_def, val_fn, tt_key = self._opt_defs[key]
+        row = self._opt_rows[key]
+        name = self.lang.get("Options", name_key, name_def) if name_key else (
+            extra_string(self.lang, "CheckUpdates") if key == "updates" else name_def)
+        row.setName(name.strip())
+        if val_fn:
+            vkey, vdef = val_fn()
+            row.setValue(self.lang.get("Options", vkey, vdef or f": {vkey}") if vkey else vdef)
+        row.setToolTip(self.lang.tooltip("Options", tt_key, "") if tt_key else "")
+
+    def _refresh_all_options(self):
+        for key in self._opt_rows:
+            self._refresh_option_row(key)
+        for keys in self._opt_columns:
+            _fit_name_width([self._opt_rows[k] for k in keys if self._opt_defs[k][2] is not None])
+
+    def _cycle(self, attr: str, order: list[str]):
+        cur = getattr(self, attr)
+        setattr(self, attr, order[(order.index(cur) + 1) % len(order)] if cur in order else order[0])
+
+    def _cyc_autobpm(self): self.engine.auto_bpm = not self.engine.auto_bpm
+    def _cyc_autoreset(self): self.engine.auto_pitch_reset = not self.engine.auto_pitch_reset
+    def _cyc_autogain(self): self.engine.auto_gain = not self.engine.auto_gain
+    def _cyc_autosync(self): self.engine.auto_sync = not self.engine.auto_sync
+    def _cyc_mtempo(self): self.engine.master_tempo = not self.engine.master_tempo
+    def _cyc_eq(self): self.engine.eq_enabled = not self.engine.eq_enabled
+    def _cyc_charts(self): self.opt_charts = not self.opt_charts
+    def _cyc_multi(self): self.opt_multi_instance = not self.opt_multi_instance
+    def _cyc_pitch(self): self.engine.pitch_range = 0.34 if self.engine.pitch_range < 0.2 else 0.08
+
+    def _cyc_tooltips(self):
+        self.opt_tooltips = not self.opt_tooltips
+        if not self.opt_tooltips:
+            QToolTip.hideText()
+
+    def _cyc_scratch(self):
+        self._cycle("opt_scratch", ["Enabled", "Hold", "Disabled"])
+        self.apply_scratch_mode()
+
+    def apply_scratch_mode(self):
+        # 'Activo' = vinyl scratch (platter follows the mouse); 'Sostener' = the track
+        # keeps playing and the mouse pushes/pulls it
+        for d in self.engine.decks.values():
+            d.scratch_hold = self.opt_scratch != "Hold"
+
+    def _cyc_xf(self):
+        order = ["Smooth", "Full", "Cut"]
+        self.engine.crossfader_mode = order[(order.index(self.engine.crossfader_mode) + 1) % len(order)]
+
+    def _cyc_mixlen(self):
+        order = [0.0, 5.0, 10.0, 15.0, 20.0, 30.0]
+        cur = self.engine.mix_length_sec
+        self.engine.mix_length_sec = order[(order.index(cur) + 1) % len(order)] if cur in order else 5.0
+
+    def _cyc_mixstart(self): self._cycle("opt_mix_start", ["Cue", "FirstBeat", "Start"])
+    def _cyc_mixend(self): self._cycle("opt_mix_end", ["LastBeat", "End", "Cue1"])
+    def _cyc_security(self): self._cycle("opt_security", ["None", "Ask", "Always"])
+
+    # ---------- Persistence (saved by the main window with QSettings) ----------
+    def get_settings(self) -> dict:
+        e = self.engine
+        return {
+            "opt_scratch": self.opt_scratch, "opt_mix_start": self.opt_mix_start,
+            "opt_mix_end": self.opt_mix_end, "opt_security": self.opt_security,
+            "opt_charts": self.opt_charts, "opt_tooltips": self.opt_tooltips,
+            "opt_multi_instance": self.opt_multi_instance,
+            "master_tempo": e.master_tempo, "pitch_range": e.pitch_range,
+            "crossfader_mode": e.crossfader_mode, "eq_enabled": e.eq_enabled,
+            "auto_bpm": e.auto_bpm, "auto_sync": e.auto_sync, "auto_gain": e.auto_gain,
+            "auto_pitch_reset": e.auto_pitch_reset, "mix_length_sec": e.mix_length_sec,
+            "rec_autostart": e.rec_autostart, "rec_autocut": e.rec_autocut, "rec_path": self.rec_path,
+            "fx_slots": [c.effect for c in self.fx_cols],
+            "playlist": list(self.playlist),
+        }
+
+    def apply_settings(self, s: dict):
+        e = self.engine
+        str_opts = {"opt_scratch": ["Enabled", "Hold", "Disabled"], "opt_mix_start": ["Cue", "FirstBeat", "Start"],
+                    "opt_mix_end": ["LastBeat", "End", "Cue1"], "opt_security": ["None", "Ask", "Always"]}
+        for k, allowed in str_opts.items():
+            if s.get(k) in allowed:
+                setattr(self, k, s[k])
+        for k in ("opt_charts", "opt_tooltips", "opt_multi_instance"):
+            if isinstance(s.get(k), bool):
+                setattr(self, k, s[k])
+        for k in ("master_tempo", "eq_enabled", "auto_bpm", "auto_sync", "auto_gain", "auto_pitch_reset",
+                  "rec_autostart", "rec_autocut"):
+            if isinstance(s.get(k), bool):
+                setattr(e, k, s[k])
+        if s.get("pitch_range") in (0.08, 0.34):
+            e.pitch_range = s["pitch_range"]
+        if s.get("crossfader_mode") in ("Smooth", "Full", "Cut"):
+            e.crossfader_mode = s["crossfader_mode"]
+        if s.get("mix_length_sec") in (0.0, 5.0, 10.0, 15.0, 20.0, 30.0):
+            e.mix_length_sec = s["mix_length_sec"]
+        if isinstance(s.get("rec_path"), str) and s["rec_path"]:
+            self.rec_path = s["rec_path"]
+        slots = s.get("fx_slots")
+        if isinstance(slots, list) and len(slots) == len(self.fx_cols) and all(x in EFFECTS for x in slots):
+            per_deck = [slots[:3], slots[3:]]
+            if all(len(set(d)) == len(d) for d in per_deck):  # no duplicate effect on one deck
+                for col, eff in zip(self.fx_cols, slots):
+                    if getattr(col.deck, f"fx_{col.effect}", False):
+                        col.deck.set_effect(col.effect, False)
+                    col.effect = eff
+                    col._bind()
+        if isinstance(s.get("playlist"), list):
+            self.playlist[:] = [p for p in s["playlist"] if isinstance(p, str) and os.path.isfile(p)]
+            self._sync_playlist_tables()
+        self.apply_scratch_mode()
+        self.retranslate()
+
+    def language_files(self) -> list[str]:
+        return sorted(glob.glob(os.path.join(self.assets_dir, "Languages", "*.xml")))
+
+    def _cyc_language(self):
+        files = self.language_files()
+        if not files:
+            return
+        cur = os.path.normcase(os.path.abspath(self.lang_path)) if self.lang_path else ""
+        norm = [os.path.normcase(os.path.abspath(f)) for f in files]
+        nxt = files[(norm.index(cur) + 1) % len(files)] if cur in norm else files[0]
+        self.set_language(nxt)
+
+    def set_language(self, xml_path: str):
+        try:
+            self.lang.load(xml_path)
+        except Exception:
+            return
+        self.lang_path = xml_path
+        self.retranslate()
+        self.language_changed.emit(xml_path)
+
+    def retranslate(self):
+        """Re-applies every user-visible string from the current language file."""
+        L = self.lang
+        col = lambda k, d: L.get("Columns", k, d)
+        self.files_table.setHorizontalHeaderLabels(
+            [col("Title", "Título"), col("Author", "Autor"), col("Bpm", "Bpm"), col("Comment", "Comentario")])
+        self.search_table.setHorizontalHeaderLabels([col("Title", "Título"), col("Author", "Autor"), col("Path", "Ruta de Acceso")])
+        pl_tables = [d._pl_table for d in (self.playlist_drawer, self.search_playlist_drawer)]  # type: ignore
+        for t in pl_tables:
+            t.setHorizontalHeaderLabels([col("Title", "Título"), col("Author", "Autor")])
+        self.lbl_search.setText(L.get("Others", "Search", "Buscar: "))
+        empty = L.get("Others", "Empty", "(Vacío)")
+        for strip in self.sample_strips:
+            strip.set_empty_text(empty)
+        for b in self.findChildren(SpriteButton):
+            if b.tt_key:
+                b.setToolTip(L.tooltip(b.tt_key[0], b.tt_key[1], b.toolTip()))
+        for t in [self.files_table, self.search_table] + pl_tables:
+            t.lang = L
+        self._refresh_all_options()
+        self._refresh_record_rows()
+
+    def _open_sound_dialog(self):
+        SoundConfigDialog(self.engine, self.ui_dir, self.lang, self).exec()
+
+    def _open_skin_dialog(self):
+        dlg = SkinConfigDialog(os.path.join(self.assets_dir, "Skins"), self)
+        dlg.setWindowTitle(self.lang.win("SkinConfig", "Title", dlg.windowTitle()))
+        if dlg.exec() and dlg.selected_xml:
+            self.skin_changed.emit(dlg.selected_xml)
+
+    def _open_visuals_dialog(self):
+        QMessageBox.information(self, "Plugins visuales", "Vissdk.dll (Visual Plugin SDK) disponible.")
+
+    def _open_shortcuts_dialog(self):
+        if self.shortcut_map is not None:
+            ShortcutConfigDialog(self.shortcut_map, self.lang, self).exec()
+
+    def selected_track(self) -> str:
+        """Path of the song selected in the browser (focused list first)."""
+        tables = [self.focusWidget()] if isinstance(self.focusWidget(), DraggableTrackTable) else []
+        tables += [self.files_table, self.search_table] if self.currentIndex() != 1 else [self.search_table, self.files_table]
+        tables += [d._pl_table for d in (self.playlist_drawer, self.search_playlist_drawer)]  # type: ignore
+        for t in tables:
+            p = t._selected_path()
+            if p:
+                return p
+        return ""
+
+    def _save_history_dialog(self):
+        title = self.lang.get("BrowserTitles", "SaveHistory", "Guardar el historial")
+        fn, _ = QFileDialog.getSaveFileName(self, title, "history.txt", "Texto (*.txt)")
+        if fn:
+            with open(fn, "w", encoding="utf-8") as f:
+                f.write("AtomixMP3 History\n")
+                for item in self.history:
+                    f.write(item + "\n")
+
+    def _on_tick(self):
+        for col in self.fx_cols:
+            col.tick()
+        for i, strip in enumerate(self.sample_strips):
+            strip.vu.setLevel(self.engine.sample_levels[i])
+        e = self.engine
+        try:
+            if e.rec_waiting:
+                fmt = self.lang.get("Others", "SaveMsgWait",
+                                    "Guardando los Archivos WAV\nNombre del Archivo: %s\n\n** Auto Comienzo cuando se active Play **")
+                self.lbl_rec_status.setText(fmt % os.path.basename(e.rec_path))
+            elif e.recording:
+                def hms(frames):
+                    m, s = divmod(int(frames / 44100), 60)
+                    h, m = divmod(m, 60)
+                    return h, m, s
+                fmt = self.lang.get(
+                    "Others", "SaveMsg",
+                    "Guardando Archivo WAV\nNombre del Archivo: %s\nTiempo Grabado: %i:%.2i:%.2i\nTamaño del Archivo: %.1f MB"
+                    "\n\nTiempo Total Grabado: %i:%.2i:%.2i\nTamaño Total del Archivo: %.1f MB")
+                mb = e.rec_frames * 4 / (1024 * 1024)
+                tmb = e.rec_total_frames * 4 / (1024 * 1024)
+                self.lbl_rec_status.setText(
+                    fmt % (os.path.basename(e.rec_path), *hms(e.rec_frames), mb, *hms(e.rec_total_frames), tmb))
+        except (TypeError, ValueError):
+            pass
