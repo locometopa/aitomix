@@ -138,6 +138,56 @@ class BrowserSpec:
     selected_color: str = "#535393"
     widget_color: str = "#959DC9"
     track_color: str = "#373760"
+    # AITOMIX extensions (optional <panel> / <recolor> inside <browser>); defaults = original look
+    panel_color: str = "rgba(24, 24, 58, 195)"   # background of the Folders / Playlist drawers
+    header_color: str = "#B8B8E0"                # table headers and secondary labels
+    border_color: str = "#535393"                # frames around tables, strips, effect columns
+    recolor: "RecolorSpec | None" = None         # applied to the browser's button sprites (bmp_198)
+
+
+@dataclass
+class RecolorSpec:
+    """Pixels whose hue is in [hue_min, hue_max] get their saturation and value scaled.
+
+    Used to derive a skin from the original artwork (e.g. the black skin turns the
+    blue/purple chrome dark grey while keeping the yellow accents)."""
+    hue_min: float = 190.0
+    hue_max: float = 300.0
+    saturation: float = 0.1
+    value: float = 0.4
+
+
+def recolor_qimage(img: QImage, rc: RecolorSpec) -> QImage:
+    import numpy as np
+
+    src = img.convertToFormat(QImage.Format.Format_ARGB32)
+    w, h = src.width(), src.height()
+    if w == 0 or h == 0:
+        return src
+    buf = np.frombuffer(src.constBits(), np.uint8).reshape(h, src.bytesPerLine())[:, : w * 4].reshape(h, w, 4)
+    rgb = buf[..., 2::-1].astype(np.float32) / 255.0  # BGRA -> RGB
+    mx = rgb.max(axis=2)
+    mn = rgb.min(axis=2)
+    d = mx - mn
+    sat = np.where(mx > 0, d / np.maximum(mx, 1e-6), 0.0)
+    r, g, b = rgb[..., 0], rgb[..., 1], rgb[..., 2]
+    dd = np.maximum(d, 1e-6)
+    hue = np.where(mx == r, ((g - b) / dd) % 6, np.where(mx == g, (b - r) / dd + 2, (r - g) / dd + 4)) * 60.0
+    # Soft selection: 15 degree feather on the hue window, fade in between 4% and 15% saturation
+    feather = 15.0
+    wh = np.clip(np.minimum(hue - (rc.hue_min - feather), (rc.hue_max + feather) - hue) / feather, 0, 1)
+    ws = np.clip((sat - 0.04) / 0.11, 0, 1)
+    wgt = (wh * ws)[..., None]
+    # Same hue, scaled saturation/value: rgb = v' * (1 - s') + shape * v' * s'
+    shape = (rgb - mn[..., None]) / dd[..., None]
+    v2 = (mx * rc.value)[..., None]
+    s2 = (sat * rc.saturation)[..., None]
+    new = v2 * (1 - s2) + shape * v2 * s2
+    out_rgb = rgb * (1 - wgt) + new * wgt
+    out = buf.copy()
+    out[..., 2::-1] = np.clip(out_rgb * 255.0 + 0.5, 0, 255).astype(np.uint8)
+    res = QImage(out.tobytes(), w, h, w * 4, QImage.Format.Format_ARGB32)
+    return res.copy()  # own the pixel data
 
 
 @dataclass
@@ -247,6 +297,23 @@ def parse_atomix_skin(xml_path: str) -> AtomixSkin:
                 widget_color=wg.attrib.get("color", "#959DC9") if wg is not None else "#959DC9",
                 track_color=wg.attrib.get("trackcolor2", "#373760") if wg is not None else "#373760",
             )
+            pn = el.find("panel")
+            if pn is not None:
+                b = skin.browser
+                b.panel_color = pn.attrib.get("background", b.panel_color)
+                b.header_color = pn.attrib.get("header", b.header_color)
+                b.border_color = pn.attrib.get("border", b.border_color)
+            else:
+                skin.browser.border_color = skin.browser.selected_color
+            rc = el.find("recolor")
+            if rc is not None:
+                def _f(attr, default):
+                    try:
+                        return float(rc.attrib.get(attr, default))
+                    except ValueError:
+                        return default
+                skin.browser.recolor = RecolorSpec(_f("huemin", 190.0), _f("huemax", 300.0),
+                                                   _f("saturation", 0.1), _f("value", 0.4))
         elif tag == "rhythm":
             sz = el.find("size")
             ps = el.find("pos")

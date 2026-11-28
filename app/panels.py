@@ -44,6 +44,7 @@ from PySide6.QtWidgets import (
 )
 
 from audio_engine import list_output_devices, decode_audio_file, detect_bpm
+from skin_parser import recolor_qimage
 from paths import user_data_dir
 from version import APP_NAME, UPDATE_REPO, __version__
 from shortcuts import ShortcutConfigDialog
@@ -51,6 +52,13 @@ from shortcuts import ShortcutConfigDialog
 AUDIO_EXTS = (".mp3", ".wav", ".wma", ".flac", ".ogg", ".m4a")
 CHROMA_RGB = (140, 98, 57)
 LIST_FONT = "Segoe UI"  # font of the track lists and the folder tree (clearer than the skin's Tahoma)
+LIST_ROW_H = 16         # compact rows, like the original lists
+
+
+def recolor_pixmap(pm, rc):
+    if pm is None or rc is None or pm.isNull():
+        return pm
+    return QPixmap.fromImage(recolor_qimage(pm.toImage(), rc))
 
 # ---------- Windows shell helpers (folder tree, disk scan) ----------
 
@@ -328,6 +336,13 @@ class SpriteButton(QWidget):
         self.checked = val
         self.update()
 
+    def apply_recolor(self, rc):
+        """Re-tints the sprite for the current skin (rc=None restores the original artwork)."""
+        if not hasattr(self, "_orig_pms"):
+            self._orig_pms = (self.pm_norm, self.pm_over, self.pm_down, self.pm_sel)
+        self.pm_norm, self.pm_over, self.pm_down, self.pm_sel = (recolor_pixmap(p, rc) for p in self._orig_pms)
+        self.update()
+
     def enterEvent(self, e):
         self._hover = True
         self.hovered.emit()
@@ -414,6 +429,12 @@ class TriSlider(QWidget):
         self._drag = False
         self.setFixedSize(27, 82)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+    def apply_recolor(self, rc):
+        if not hasattr(self, "_orig_pms"):
+            self._orig_pms = (self.track, self.thumb)
+        self.track, self.thumb = (recolor_pixmap(p, rc) for p in self._orig_pms)
+        self.update()
 
     def _set_from_y(self, y: float):
         v = 1.0 - (y - 7.0) / max(1.0, self.height() - 14.0)
@@ -1000,6 +1021,9 @@ class SmoothHoverDrawer(QWidget):
       - Mouse leaves drawer: smoothly animates closed unless locked with its padlock button.
     """
 
+    MIN_W, MAX_W = 120, 560
+    width_changed = Signal(int)
+
     def __init__(self, side: str, tab_pm: QPixmap, lock_btn: SpriteButton, content: QWidget, expanded_w: int = 275, parent=None):
         super().__init__(parent)
         self.side = side
@@ -1008,6 +1032,17 @@ class SmoothHoverDrawer(QWidget):
         self.lock_btn = lock_btn
         self.content = content
         self._target_open = False
+        self._drag_x = None
+
+        # Grip on the inner edge: drag it to change the drawer's width (like the original)
+        self.grip = QWidget()
+        self.grip.setFixedWidth(5)
+        self.grip.setCursor(Qt.CursorShape.SizeHorCursor)
+        self.grip.setToolTip("Arrastra para cambiar el ancho")
+        self.grip.setVisible(False)
+        self.grip.mousePressEvent = self._grip_press
+        self.grip.mouseMoveEvent = self._grip_move
+        self.grip.mouseReleaseEvent = self._grip_release
 
         self.tab_btn = SpriteButton(tab_pm, tab_pm, tab_pm, tooltip="Pasar el ratón para abrir")
         self.tab_btn.hovered.connect(self.open_drawer)
@@ -1025,9 +1060,11 @@ class SmoothHoverDrawer(QWidget):
 
         if side == "left":
             lay.addWidget(self.content, 1)
+            lay.addWidget(self.grip)
             lay.addLayout(tab_wrap)
         else:
             lay.addLayout(tab_wrap)
+            lay.addWidget(self.grip)
             lay.addWidget(self.content, 1)
 
         self.content.setVisible(False)
@@ -1048,13 +1085,38 @@ class SmoothHoverDrawer(QWidget):
         self.setFixedWidth(w)
         is_open = w > self.collapsed_w + 6
         self.content.setVisible(is_open)
+        self.grip.setVisible(is_open)
         self.tab_btn.setVisible(not is_open)
 
     def _on_anim_done(self):
         if not self._target_open:
             self.content.setVisible(False)
+            self.grip.setVisible(False)
             self.tab_btn.setVisible(True)
             self.setFixedWidth(self.collapsed_w)
+
+    def set_expanded_width(self, w: int):
+        self.expanded_w = max(self.MIN_W, min(self.MAX_W, int(w)))
+        if self._target_open and self._anim.state() != QVariantAnimation.State.Running:
+            self.setFixedWidth(self.expanded_w)
+
+    def _grip_press(self, e):
+        if e.button() == Qt.MouseButton.LeftButton:
+            self._drag_x = e.globalPosition().x()
+            self._drag_w = self.expanded_w
+
+    def _grip_move(self, e):
+        if self._drag_x is None:
+            return
+        dx = e.globalPosition().x() - self._drag_x
+        if self.side != "left":
+            dx = -dx
+        self.set_expanded_width(self._drag_w + dx)
+
+    def _grip_release(self, e):
+        if self._drag_x is not None:
+            self._drag_x = None
+            self.width_changed.emit(self.expanded_w)
 
     def open_drawer(self):
         self._close_timer.stop()
@@ -1093,6 +1155,8 @@ class SmoothHoverDrawer(QWidget):
             self._close_timer.start(260)
 
     def _check_close(self):
+        if self._drag_x is not None:
+            return
         if not self.underMouse() and not self.lock_btn.checked:
             self.close_drawer()
 
@@ -1113,7 +1177,10 @@ class DraggableTrackTable(QTableWidget):
         self.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.verticalHeader().setVisible(False)
-        self.verticalHeader().setDefaultSectionSize(20)
+        self.verticalHeader().setMinimumSectionSize(LIST_ROW_H)
+        self.verticalHeader().setDefaultSectionSize(LIST_ROW_H)
+        self.setIconSize(QSize(12, 12))
+        self.setWordWrap(False)
         self.setShowGrid(False)
         self.setFrameShape(QTableWidget.Shape.NoFrame)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
@@ -1464,6 +1531,7 @@ class AtomixBrowserPanels(QStackedWidget):
 
         self._open_start_folder()
         self._load_library()
+        self._theme_children()
 
         self.apply_scratch_mode()
         self.retranslate()
@@ -1472,11 +1540,46 @@ class AtomixBrowserPanels(QStackedWidget):
         """Re-styles the browser panels with a new skin's <browser> colours/fonts."""
         self.spec = browser_spec
         self._apply_skin_style()
+        self._theme_children()
+
+    # Colours hard-coded in the child widgets' own stylesheets (original skin) -> BrowserSpec fields
+    _THEMED_COLORS = {"rgba(24, 24, 58, 195)": "panel_color", "#535393": "border_color", "#B8B8E0": "header_color"}
+
+    def _theme_children(self):
+        """Applies the skin's panel colours and sprite tint to everything inside the browser."""
+        s = self.spec
+        for wdg in self.findChildren(QWidget):
+            orig = wdg.property("aitomix_orig_ss")
+            if orig is None:
+                orig = wdg.styleSheet()
+                if not orig:
+                    continue
+                wdg.setProperty("aitomix_orig_ss", orig)
+            ss = orig
+            for color, attr in self._THEMED_COLORS.items():
+                ss = ss.replace(color, getattr(s, attr))
+            if ss != wdg.styleSheet():
+                wdg.setStyleSheet(ss)
+        rc = getattr(s, "recolor", None)
+        if rc is not None or getattr(self, "_recolored", False):
+            for wdg in self.findChildren(QWidget):
+                if isinstance(wdg, (SpriteButton, TriSlider)):
+                    wdg.apply_recolor(rc)
+            self._recolored = rc is not None
+            if getattr(self, "fav_root", None) is not None:
+                self.fav_root.setIcon(0, self._favorite_icon())
+
+    def _favorite_icon(self) -> QIcon:
+        pm = self.sheet.circle_btn(1, 0).scaled(16, 16, Qt.AspectRatioMode.KeepAspectRatio,
+                                                Qt.TransformationMode.SmoothTransformation)
+        return QIcon(recolor_pixmap(pm, getattr(self.spec, "recolor", None)))
 
     def _apply_skin_style(self):
         fg = self.spec.text_color
         sel = self.spec.selected_color
         ov = self.spec.over_color
+        hdr = getattr(self.spec, "header_color", "#B8B8E0")
+        brd = getattr(self.spec, "border_color", sel)
         self.setStyleSheet(
             f"""
             QWidget {{
@@ -1495,7 +1598,11 @@ class AtomixBrowserPanels(QStackedWidget):
                 selection-color: #ffffff;
             }}
             QTableWidget::item {{
-                padding: 0px 3px;
+                padding: 0px 2px;
+                border: none;
+            }}
+            QTreeWidget::item {{
+                padding: 0px;
             }}
             QTreeWidget::item:hover, QTableWidget::item:hover, QListWidget::item:hover {{
                 color: {ov};
@@ -1505,9 +1612,9 @@ class AtomixBrowserPanels(QStackedWidget):
             }}
             QHeaderView::section {{
                 background: transparent;
-                color: #B8B8E0;
-                border: 1px solid {sel};
-                padding: 1px 4px;
+                color: {hdr};
+                border: 1px solid {brd};
+                padding: 0px 4px;
                 font-family: "{LIST_FONT}";
                 font-size: 12px;
                 font-weight: 600;
@@ -1515,7 +1622,7 @@ class AtomixBrowserPanels(QStackedWidget):
             QLineEdit {{
                 background: transparent;
                 color: {fg};
-                border: 1px solid {sel};
+                border: 1px solid {brd};
                 padding: 1px 4px;
             }}
             QScrollBar:vertical {{
@@ -1525,7 +1632,7 @@ class AtomixBrowserPanels(QStackedWidget):
             QScrollBar::handle:vertical {{
                 background: {self.spec.widget_color};
                 min-height: 18px;
-                border: 1px solid {sel};
+                border: 1px solid {brd};
             }}
             QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{
                 height: 0px;
@@ -1726,10 +1833,6 @@ class AtomixBrowserPanels(QStackedWidget):
 
         self.fav_root.setExpanded(True)
         pc.setExpanded(True)
-
-    def _favorite_icon(self) -> QIcon:
-        return QIcon(self.sheet.circle_btn(1, 0).scaled(16, 16, Qt.AspectRatioMode.KeepAspectRatio,
-                                                         Qt.TransformationMode.SmoothTransformation))
 
     def _fill_favorites(self):
         root = self.fav_root
@@ -1976,6 +2079,12 @@ class AtomixBrowserPanels(QStackedWidget):
         outer.addLayout(main_col, 1)
         self.search_playlist_drawer = self._make_playlist_drawer()
         outer.addWidget(self.search_playlist_drawer)
+        # Both playlist drawers share one width; widths are saved with the options
+        for a, b in ((self.playlist_drawer, self.search_playlist_drawer),
+                     (self.search_playlist_drawer, self.playlist_drawer)):
+            a.width_changed.connect(b.set_expanded_width)
+            a.width_changed.connect(lambda _w: self.options_changed.emit())
+        self.folders_drawer.width_changed.connect(lambda _w: self.options_changed.emit())
         self.addWidget(w)
 
     def _scan_hd_dialog(self):
@@ -2371,6 +2480,8 @@ class AtomixBrowserPanels(QStackedWidget):
             "fx_slots": [c.effect for c in self.fx_cols],
             "playlist": list(self.playlist),
             "favorites": list(self.favorites),
+            "folders_width": self.folders_drawer.expanded_w,
+            "playlist_width": self.playlist_drawer.expanded_w,
         }
 
     def apply_settings(self, s: dict):
@@ -2407,6 +2518,11 @@ class AtomixBrowserPanels(QStackedWidget):
         if isinstance(s.get("playlist"), list):
             self.playlist[:] = [p for p in s["playlist"] if isinstance(p, str) and os.path.isfile(p)]
             self._sync_playlist_tables()
+        if isinstance(s.get("folders_width"), int):
+            self.folders_drawer.set_expanded_width(s["folders_width"])
+        if isinstance(s.get("playlist_width"), int):
+            for d in (self.playlist_drawer, self.search_playlist_drawer):
+                d.set_expanded_width(s["playlist_width"])
         favs = s.get("favorites")
         if isinstance(favs, list):
             old_first = next((p for p in self.favorites if os.path.isdir(p)), None)

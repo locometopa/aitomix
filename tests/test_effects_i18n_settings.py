@@ -9,6 +9,7 @@ from PySide6.QtGui import QMouseEvent, QHelpEvent
 app = QApplication(sys.argv)
 import main
 main.SETTINGS_ORG = "AtomixMP3ReplicaTest"
+main.INSTANCE_SERVER = "AITOMIX-test-instance"  # don't talk to a real AITOMIX that may be open
 QSettings(main.SETTINGS_ORG, main.SETTINGS_APP).clear()
 from audio_engine import Deck, SAMPLE_RATE as SR, _Ring
 from panels import EffectColumnWidget

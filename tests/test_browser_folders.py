@@ -145,6 +145,61 @@ ok(w4.panels.search_table.rowCount() == 1, "the scanned library is kept after re
 ok(panels.LIST_FONT in w4.panels.styleSheet() and w4.panels.files_table.font().family() == panels.LIST_FONT,
    f"track lists use {panels.LIST_FONT} ({w4.panels.files_table.font().family()})")
 
+# ---------- compact rows, resizable drawers ----------
+P4 = w4.panels
+ok(P4.files_table.verticalHeader().defaultSectionSize() == panels.LIST_ROW_H == 16, "compact 16 px rows like the original")
+fd = P4.folders_drawer
+fd.lock_btn.setChecked(True); fd.open_drawer()
+for _ in range(40):
+    app.processEvents(); threading.Event().wait(0.01)
+from PySide6.QtGui import QMouseEvent
+from PySide6.QtCore import QEvent, QPointF
+def mouse(kind, x, btn=Qt.MouseButton.LeftButton):
+    return QMouseEvent(kind, QPointF(2, 10), QPointF(x, 10), btn, btn, Qt.KeyboardModifier.NoModifier)
+w0 = fd.width()
+fd._grip_press(mouse(QEvent.Type.MouseButtonPress, 100))
+fd._grip_move(mouse(QEvent.Type.MouseMove, 180))
+fd._grip_release(mouse(QEvent.Type.MouseButtonRelease, 180))
+app.processEvents()
+ok(fd.expanded_w == w0 + 80 and fd.width() == w0 + 80, f"dragging the Folders edge widens it ({w0} -> {fd.width()})")
+fd._grip_press(mouse(QEvent.Type.MouseButtonPress, 100))
+fd._grip_move(mouse(QEvent.Type.MouseMove, -900))
+fd._grip_release(mouse(QEvent.Type.MouseButtonRelease, -900))
+ok(fd.expanded_w == fd.MIN_W, "it cannot get narrower than the minimum")
+fd.set_expanded_width(333)
+pd = P4.playlist_drawer
+pd._grip_press(mouse(QEvent.Type.MouseButtonPress, 500))
+pd._grip_move(mouse(QEvent.Type.MouseMove, 450))  # right drawer: dragging left widens it
+pd._grip_release(mouse(QEvent.Type.MouseButtonRelease, 450))
+ok(pd.expanded_w == 275 + 50 and P4.search_playlist_drawer.expanded_w == 325,
+   "the Playlist drawer is resizable too and both playlists share the width")
+w4.save_settings(); w4.close()
+w5 = main.AtomixMP3Window(ASSETS); app.processEvents()
+ok(w5.panels.folders_drawer.expanded_w == 333 and w5.panels.playlist_drawer.expanded_w == 325, "drawer widths are kept")
+
+# ---------- black skin ----------
+from skin_parser import parse_atomix_skin
+negro = os.path.join(ASSETS, "Skins", "Negro.xml")
+sk = parse_atomix_skin(negro)
+ok(sk.browser.recolor is not None and sk.browser.border_color == "#4A4A4A" and not sk.image.isNull(),
+   "Negro skin: own bitmap, panel colours and sprite tint")
+ok(len(sk.buttons) == len(parse_atomix_skin(os.path.join(ASSETS, "Skins", "Default.xml")).buttons),
+   "Negro skin has every control of the original")
+c = sk.image.pixelColor(400, 450)  # browser background
+ok(max(c.red(), c.green(), c.blue()) < 90 and abs(c.red() - c.blue()) < 12, f"browser background is dark grey ({c.name()})")
+P5 = w5.panels
+fav_btn = P5.btn_favorite
+orig_pm = fav_btn.pm_norm.toImage().pixelColor(13, 13)
+w5.load_skin(negro); app.processEvents()
+dark_pm = fav_btn.pm_norm.toImage().pixelColor(13, 13)
+ok("rgba(12, 12, 12, 215)" in P5.folders_drawer.content.styleSheet(), "drawers take the skin's panel colour")
+ok(dark_pm.saturation() < orig_pm.saturation() or orig_pm.saturation() < 40,
+   f"browser buttons are re-tinted ({orig_pm.name()} -> {dark_pm.name()})")
+w5.load_skin(os.path.join(ASSETS, "Skins", "Default.xml")); app.processEvents()
+ok(fav_btn.pm_norm.toImage().pixelColor(13, 13) == orig_pm and "rgba(24, 24, 58, 195)" in P5.folders_drawer.content.styleSheet(),
+   "back to the original skin restores its colours exactly")
+w5.close()
+
 shots = os.environ.get("AITOMIX_SHOTS")
 if shots:
     P4 = w4.panels
