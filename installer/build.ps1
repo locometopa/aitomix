@@ -45,6 +45,17 @@ $Iscc = @(
     "$env:ProgramFiles\Inno Setup 6\ISCC.exe"
 ) | Where-Object { Test-Path $_ } | Select-Object -First 1
 if (-not $Iscc) { throw "Inno Setup 6 not found: winget install JRSoftware.InnoSetup" }
+# AI stems model: not in git (too big). Without it the app still works with the quick stems only.
+if (-not (Test-Path (Join-Path $Root "assets\models\htdemucs.onnx"))) {
+    Write-Warning "assets\models\htdemucs.onnx missing: the installer will have quick stems only (see tools\export_demucs_onnx.py)"
+}
+# (find_spec prints nothing: PowerShell 5.1 turns a native command's stderr into an error)
+& $Py -c "import importlib.util, sys; sys.exit(0 if importlib.util.find_spec('onnxruntime') else 1)"
+if ($LASTEXITCODE -ne 0) {
+    Step "Installing onnxruntime-directml into .venv-build"
+    & $Py -m pip install -q -r (Join-Path $PSScriptRoot "requirements-build.txt")
+    if ($LASTEXITCODE -ne 0) { throw "pip install failed" }
+}
 
 # --- icon + Windows version resource ------------------------------------------
 $BuildDir = Join-Path $PSScriptRoot "build"

@@ -562,6 +562,17 @@ _EXTRA_STRINGS = {
                       "Français": "Retirer des Favoris", "German": "Aus Favoriten entfernen"},
     "OpenExplorer": {"Español": "Abrir en el Explorador", "English": "Open in Explorer",
                      "Français": "Ouvrir dans l'Explorateur", "German": "Im Explorer öffnen"},
+    "OptWaveform": {"Español": "Ondas", "English": "Waveforms", "Français": "Ondes", "German": "Wellenform"},
+    "WaveModern": {"Español": "Modernas", "English": "Modern", "Français": "Modernes", "German": "Modern"},
+    "WaveClassic": {"Español": "Clásicas", "English": "Classic", "Français": "Classiques", "German": "Klassisch"},
+    "OptAiStems": {"Español": "Stems IA", "English": "AI stems", "Français": "Stems IA", "German": "KI-Stems"},
+    "StemsGpu": {"Español": "Activo", "English": "On", "Français": "Actif", "German": "Aktiv"},
+    "StemsCpu": {"Español": "Solo CPU", "English": "CPU only", "Français": "CPU seul", "German": "Nur CPU"},
+    "StemsOff": {"Español": "Inactivo", "English": "Off", "Français": "Inactif", "German": "Aus"},
+    "StemVocals": {"Español": "VOZ", "English": "VOC", "Français": "VOIX", "German": "VOX"},
+    "StemDrums": {"Español": "BAT", "English": "DRM", "Français": "BAT", "German": "DRM"},
+    "StemBass": {"Español": "BAJ", "English": "BAS", "Français": "BAS", "German": "BASS"},
+    "StemOther": {"Español": "RES", "English": "OTH", "Français": "AUT", "German": "REST"},
 }
 
 
@@ -1512,6 +1523,8 @@ class AtomixBrowserPanels(QStackedWidget):
         self.lang_path = ""
         self.shortcut_map = None  # set by the main window (shortcuts.ShortcutMap)
         self.opt_charts = True
+        self.opt_waveform = "modern"     # modern (3-band lanes) / classic (AtomixMP3 curves)
+        self.opt_ai_stems = "gpu"        # gpu (DirectML, CPU fallback) / cpu / off
         self.opt_tooltips = True
         self.opt_multi_instance = False
 
@@ -2351,6 +2364,11 @@ class AtomixBrowserPanels(QStackedWidget):
             ("mix_start", "MixStart", "Inicio del AutoMix ", lambda: (self.opt_mix_start, ""), self._cyc_mixstart, "MixStart"),
             ("mix_end", "MixEnd", "Fin del AutoMix ", lambda: (self.opt_mix_end, ""), self._cyc_mixend, "MixEnd"),
             ("mix_len", "MixLength", "Duración del Mix ", self._mixlen_key, self._cyc_mixlen, "MixLength"),
+            ("waveform", None, "Ondas ", lambda: (None, ": " + extra_string(
+                self.lang, "WaveModern" if self.opt_waveform == "modern" else "WaveClassic")), self._cyc_waveform, None),
+            ("ai_stems", None, "Stems IA ", lambda: (None, ": " + extra_string(
+                self.lang, {"gpu": "StemsGpu", "cpu": "StemsCpu"}.get(self.opt_ai_stems, "StemsOff"))),
+             self._cyc_ai_stems, None),
         ]
         col3 = [
             ("sound", "SoundConfig", "Configuración del Sonido...", None, self._open_sound_dialog, "SoundCard"),
@@ -2408,8 +2426,9 @@ class AtomixBrowserPanels(QStackedWidget):
     def _refresh_option_row(self, key: str):
         name_key, name_def, val_fn, tt_key = self._opt_defs[key]
         row = self._opt_rows[key]
+        extra_names = {"updates": "CheckUpdates", "waveform": "OptWaveform", "ai_stems": "OptAiStems"}
         name = self.lang.get("Options", name_key, name_def) if name_key else (
-            extra_string(self.lang, "CheckUpdates") if key == "updates" else name_def)
+            extra_string(self.lang, extra_names[key]) if key in extra_names else name_def)
         row.setName(name.strip())
         if val_fn:
             vkey, vdef = val_fn()
@@ -2433,6 +2452,14 @@ class AtomixBrowserPanels(QStackedWidget):
     def _cyc_mtempo(self): self.engine.master_tempo = not self.engine.master_tempo
     def _cyc_eq(self): self.engine.eq_enabled = not self.engine.eq_enabled
     def _cyc_charts(self): self.opt_charts = not self.opt_charts
+
+    def _cyc_waveform(self):
+        self.opt_waveform = "classic" if self.opt_waveform == "modern" else "modern"
+        self.options_changed.emit()
+
+    def _cyc_ai_stems(self):
+        self._cycle("opt_ai_stems", ["gpu", "cpu", "off"])
+        self.options_changed.emit()
     def _cyc_multi(self): self.opt_multi_instance = not self.opt_multi_instance
     def _cyc_pitch(self): self.engine.pitch_range = 0.34 if self.engine.pitch_range < 0.2 else 0.08
 
@@ -2471,6 +2498,7 @@ class AtomixBrowserPanels(QStackedWidget):
             "opt_scratch": self.opt_scratch, "opt_mix_start": self.opt_mix_start,
             "opt_mix_end": self.opt_mix_end, "opt_security": self.opt_security,
             "opt_charts": self.opt_charts, "opt_tooltips": self.opt_tooltips,
+            "opt_waveform": self.opt_waveform, "opt_ai_stems": self.opt_ai_stems,
             "opt_multi_instance": self.opt_multi_instance,
             "master_tempo": e.master_tempo, "pitch_range": e.pitch_range,
             "crossfader_mode": e.crossfader_mode, "eq_enabled": e.eq_enabled,
@@ -2487,7 +2515,8 @@ class AtomixBrowserPanels(QStackedWidget):
     def apply_settings(self, s: dict):
         e = self.engine
         str_opts = {"opt_scratch": ["Enabled", "Hold", "Disabled"], "opt_mix_start": ["Cue", "FirstBeat", "Start"],
-                    "opt_mix_end": ["LastBeat", "End", "Cue1"], "opt_security": ["None", "Ask", "Always"]}
+                    "opt_mix_end": ["LastBeat", "End", "Cue1"], "opt_security": ["None", "Ask", "Always"],
+                    "opt_waveform": ["modern", "classic"], "opt_ai_stems": ["gpu", "cpu", "off"]}
         for k, allowed in str_opts.items():
             if s.get(k) in allowed:
                 setattr(self, k, s[k])

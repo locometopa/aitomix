@@ -22,7 +22,8 @@ a = Analysis(
     [os.path.join(APP, "main.py")],
     pathex=[APP],
     datas=[(os.path.join(ROOT, "assets"), "assets")],
-    hiddenimports=["pylibrb.pylibrb_ext"],
+    # stems_demucs / onnxruntime are imported lazily (only when AI stems run)
+    hiddenimports=["pylibrb.pylibrb_ext", "stems_demucs", "onnxruntime"],
     excludes=QT_EXCLUDES + ["tkinter", "matplotlib", "pandas", "IPython", "pytest"],
     noarchive=False,
     # scipy.stats fails when PyInstaller pre-compiles it (NameError 'obj' in _distn_infrastructure);

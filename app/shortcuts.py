@@ -60,6 +60,13 @@ _ACTIONS = [
     ("kill_medium", "EQ", "Kill Medium", "Kill Medium", True, False),
     ("kill_high", "EQ", "Kill High", "Kill High", True, False),
     ("eq_reset", "EQ", "Resetear Ecualizadores", "Reset EQ", True, False),
+    ("stem_vocals", "Stems", "Stem Voz (on/off)", "Vocals stem (on/off)", True, False),
+    ("stem_drums", "Stems", "Stem Batería (on/off)", "Drums stem (on/off)", True, False),
+    ("stem_bass", "Stems", "Stem Bajo (on/off)", "Bass stem (on/off)", True, False),
+    ("stem_other", "Stems", "Stem Resto (on/off)", "Other stem (on/off)", True, False),
+    ("stem_acapella", "Stems", "Solo voz (acapella)", "Vocals only (acapella)", True, False),
+    ("stem_instrumental", "Stems", "Sin voz (instrumental)", "No vocals (instrumental)", True, False),
+    ("stem_reset", "Stems", "Todos los stems", "All stems on", True, False),
     ("level_up", "Mix", "Volumen +", "Volume +", True, False),
     ("level_down", "Mix", "Volumen -", "Volume -", True, False),
     ("crossfader_left", "Mix", "Crossfader a la izquierda", "Crossfader left", False, False),
@@ -88,7 +95,8 @@ ACTIONS = {a[0]: a for a in _ACTIONS}
 
 CATEGORY_LABELS = {
     "Play": ("Reproducción", "Playback"), "Pitch": ("Pitch", "Pitch"), "Loop": ("Loops", "Loops"),
-    "FX": ("Efectos", "Effects"), "EQ": ("Ecualizador", "Equalizer"), "Mix": ("Mezcla", "Mixing"),
+    "FX": ("Efectos", "Effects"), "EQ": ("Ecualizador", "Equalizer"), "Stems": ("Stems", "Stems"),
+    "Mix": ("Mezcla", "Mixing"),
     "Deck": ("Platos", "Decks"), "Browser": ("Navegador", "Browser"), "Samples": ("Samples", "Samples"),
     "Record": ("Grabación", "Recording"), "Window": ("Ventana", "Window"),
 }

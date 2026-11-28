@@ -219,6 +219,87 @@ def analyze_track(samples: np.ndarray) -> tuple[float, float, float, np.ndarray]
     return bpm, first_beat_sec, auto_gain, rhythm_env
 
 
+# ---------- Waveform display data ----------
+
+WAVE_RATE = 150  # waveform points per second of track
+
+
+def compute_wave_bands(samples: np.ndarray) -> np.ndarray:
+    """(n, 3) float32 peak-ish levels of the low (<200 Hz), mid and high (>2.5 kHz) bands,
+    WAVE_RATE points per second, each band scaled to ~1 at its loudest."""
+    from scipy.signal import butter, sosfilt
+
+    if samples is None or len(samples) < 2048:
+        return np.zeros((0, 3), dtype=np.float32)
+    mono = (0.5 * (samples[:, 0] + samples[:, 1])).astype(np.float32)
+    sr = SAMPLE_RATE
+    low = sosfilt(butter(2, 200.0, "low", fs=sr, output="sos"), mono).astype(np.float32)
+    high = sosfilt(butter(2, 2500.0, "high", fs=sr, output="sos"), mono).astype(np.float32)
+    mid = mono - low - high
+    hop = sr // WAVE_RATE
+    n = len(mono) // hop
+    out = np.empty((n, 3), dtype=np.float32)
+    for i, band in enumerate((low, mid, high)):
+        frames = np.abs(band[: n * hop]).reshape(n, hop)
+        # between RMS and peak: keeps kicks punchy without single-sample spikes
+        out[:, i] = 0.5 * np.sqrt(np.mean(frames * frames, axis=1)) * 1.414 + 0.5 * frames.max(axis=1)
+    # each band relative to its own loud parts (a bass-heavy track still shows its hi-hats)
+    out /= np.percentile(out, 99.5, axis=0)[None, :] + 1e-6
+    return np.clip(out, 0.0, 1.0)
+
+
+# ---------- Stems ----------
+
+STEM_KEYS = ("drums", "bass", "other", "vocals")
+
+
+def compute_eq_stems(samples: np.ndarray, cancel: threading.Event | None = None) -> np.ndarray | None:
+    """Instant approximate stems, (3, N, 2) float16 = drums, bass, vocals.
+
+    STFT soft masks: harmonic/percussive split with smoothing filters (fast HPSS),
+    bass = harmonic part below ~180 Hz, vocals = harmonic, centre-panned 200 Hz-5 kHz,
+    drums = percussive part. Processed in 20 s chunks so memory stays small.
+    """
+    from scipy.ndimage import uniform_filter1d
+    from scipy.signal import stft, istft
+
+    n = len(samples)
+    nfft, hop = 2048, 1024
+    chunk = SAMPLE_RATE * 20
+    margin = SAMPLE_RATE  # 1 s on each side, cross-faded away
+    out = np.zeros((3, n, 2), dtype=np.float16)
+    freqs = np.fft.rfftfreq(nfft, 1.0 / SAMPLE_RATE)
+    low_w = np.clip((220.0 - freqs) / 80.0, 0.0, 1.0)[:, None]          # 1 below 140 Hz, 0 above 220 Hz
+    voc_w = (np.clip((freqs - 200.0) / 150.0, 0, 1) * np.clip((5000.0 - freqs) / 2000.0, 0, 1))[:, None]
+    for start in range(0, n, chunk):
+        if cancel is not None and cancel.is_set():
+            return None
+        a, b = max(0, start - margin), min(n, start + chunk + margin)
+        seg = samples[a:b]
+        _, _, X = stft(seg.T, nperseg=nfft, noverlap=nfft - hop, boundary="even", padded=True)  # (2, F, T)
+        mag = np.abs(X[0]) + np.abs(X[1])
+        P2 = mag * mag
+        harm = uniform_filter1d(P2, 9, axis=1)    # smooth along time  -> sustained
+        perc = uniform_filter1d(P2, 31, axis=0)   # smooth along freq  -> transients
+        hm = harm * harm / (harm * harm + perc * perc + 1e-12)
+        pm = 1.0 - hm
+        cross = np.abs(X[0] * np.conj(X[1]))
+        coh = uniform_filter1d(2.0 * cross / (np.abs(X[0]) ** 2 + np.abs(X[1]) ** 2 + 1e-12), 5, axis=1)
+        # vocals: strongly centred AND with a stable pitch (narrow harmonic peaks above the local average)
+        peak = P2 / (uniform_filter1d(P2, 9, axis=0) + 1e-12)
+        centre = coh ** 8 * np.clip((peak - 1.0) / 2.0, 0.0, 1.0)
+        masks = (pm, hm * low_w, hm * (1.0 - low_w) * voc_w * centre)
+        lo, hi = start - a, start - a + min(chunk, n - start)
+        for k, m in enumerate(masks):
+            _, y = istft(X * m[None], nperseg=nfft, noverlap=nfft - hop, boundary=True)
+            y = y.T[: len(seg)]
+            if len(y) < len(seg):
+                y = np.pad(y, ((0, len(seg) - len(y)), (0, 0)))
+            out[k, start:start + (hi - lo)] = y[lo:hi]
+        time.sleep(0)  # let the audio thread in between chunks
+    return out
+
+
 def list_output_devices(with_channels: bool = False) -> list[tuple]:
     """(device index, 'Name (Host API)'[, max output channels]) for every output-capable device."""
     hostapis = sd.query_hostapis()
@@ -390,12 +471,81 @@ class Deck:
         self._rb_expected_pos = 0.0
         self._rb_skip = 0
 
+        # Stems: (3, N, 2) float16 = drums, bass, vocals; "other" = samples - those three,
+        # so with every stem on the deck plays the untouched original.
+        self.stems: np.ndarray | None = None
+        self.stem_source = ""          # "" (none yet) / "eq" (instant approximation) / "ai" (Demucs)
+        self.stem_progress = -1.0      # 0..1 while Demucs separates this track, -1 otherwise
+        self.stem_on = {k: True for k in STEM_KEYS}
+        self._stem_cur = np.ones(4, dtype=np.float32)  # gains actually applied (ramped), STEM_KEYS order
+        self.load_id = 0               # bumps on every load: background jobs drop stale results
+
+        # 3-band waveform for the display: (n, 3) low/mid/high at WAVE_RATE points per second
+        self.wave: np.ndarray = np.zeros((0, 3), dtype=np.float32)
+
+    # ---------- Stems ----------
+    def stem_targets(self) -> np.ndarray:
+        return np.array([1.0 if self.stem_on[k] else 0.0 for k in STEM_KEYS], dtype=np.float32)
+
+    def set_stem(self, key: str, on: bool):
+        self.stem_on[key] = bool(on)
+
+    def toggle_stem(self, key: str):
+        self.stem_on[key] = not self.stem_on[key]
+
+    def set_stems(self, stems: np.ndarray | None, source: str, load_id: int) -> bool:
+        """Installs separated stems for the loaded track (ignored if another track was loaded since)."""
+        with self.lock:
+            if load_id != self.load_id or self.samples is None:
+                return False
+            if stems is not None and stems.shape[1] != len(self.samples):
+                return False
+            self.stems = stems
+            self.stem_source = source if stems is not None else ""
+            return True
+
+    def _stem_gains(self, frames: int) -> np.ndarray | None:
+        """Per-frame gains (frames, 4) ramping toward the stem buttons; None = play the plain mix."""
+        tgt = self.stem_targets()
+        cur = self._stem_cur
+        if self.stems is None:
+            self._stem_cur = np.ones(4, dtype=np.float32)
+            return None
+        if np.all(cur == 1.0) and np.all(tgt == 1.0):
+            return None
+        # ~20 ms ramp: no clicks when a stem is switched
+        step = frames / (0.02 * SAMPLE_RATE)
+        nxt = cur + np.clip(tgt - cur, -step, step)
+        g = cur[None, :] + (nxt - cur)[None, :] * (np.arange(1, frames + 1, dtype=np.float32) / frames)[:, None]
+        self._stem_cur = nxt.astype(np.float32)
+        return g
+
+    def _mix(self, idx, g: np.ndarray | None) -> np.ndarray:
+        """Source frames at idx (int array or slice) with the stem gains g applied."""
+        x = self.samples[idx]
+        if g is None:
+            return x
+        s = self.stems
+        go = g[:, 2:3]
+        out = x * go
+        out += (g[:, 0:1] - go) * s[0, idx].astype(np.float32)
+        out += (g[:, 1:2] - go) * s[1, idx].astype(np.float32)
+        out += (g[:, 3:4] - go) * s[2, idx].astype(np.float32)
+        return out
+
     def load(self, path: str, auto_gain_enabled: bool = True):
         samples, meta = decode_audio_file(path)
         bpm, first_beat, ag, env = analyze_track(samples)
+        wave = compute_wave_bands(samples)
         with self.lock:
             self.samples = samples
             self.rhythm_env = env
+            self.wave = wave
+            self.load_id += 1
+            self.stems = None
+            self.stem_source = ""
+            self.stem_progress = -1.0
+            self._stem_cur = np.ones(4, dtype=np.float32)
             self.title = meta["title"]
             self.author = meta["author"]
             self.path = path
@@ -467,7 +617,8 @@ class Deck:
                 start = int(self.pos)
                 end = min(len(self.samples), start + n_s)
                 if end > start + 256:
-                    buf = self.samples[start:end].copy()
+                    g = None if self.stems is None else np.broadcast_to(self._stem_cur, (end - start, 4))
+                    buf = np.array(self._mix(slice(start, end), g), dtype=np.float32)
                     fade = min(256, len(buf) // 4)  # de-click the loop seam
                     ramp = np.linspace(0.0, 1.0, fade, dtype=np.float32)[:, None]
                     buf[:fade] *= ramp
@@ -579,12 +730,12 @@ class Deck:
             loop_len = max(1, int(self.loop_end) - ls)
             idx = ls + (start + np.arange(k) - ls) % loop_len
             self.pos = float(ls + (start + k - ls) % loop_len)
-            return self.samples[idx]
+            return self._mix(idx, self._stem_gains(k))
         if start >= n_total - 1:
             return None
         end = min(n_total, start + k)
         self.pos = float(end)
-        return self.samples[start:end]
+        return self._mix(slice(start, end), self._stem_gains(end - start))
 
     def _render_stretched(self, frames: int, rate: float, n_total: int) -> np.ndarray:
         out = np.zeros((frames, 2), dtype=np.float32)
@@ -679,7 +830,8 @@ class Deck:
                 i0 = np.floor(idx).astype(np.int32)
                 i1 = np.minimum(i0 + 1, n_total - 1)
                 frac = (idx - i0)[:, None]
-                out = (self.samples[i0] * (1.0 - frac) + self.samples[i1] * frac).astype(np.float32)
+                g = self._stem_gains(frames)
+                out = (self._mix(i0, g) * (1.0 - frac) + self._mix(i1, g) * frac).astype(np.float32)
 
             # Over-Loop: a captured slice loops *over* the track, which keeps running underneath
             if self.fx_overloop and self._overloop_buf is not None and len(self._overloop_buf) > 0:

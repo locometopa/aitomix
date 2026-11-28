@@ -25,9 +25,11 @@ from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication, QWidget, QMessageBox, QLineEdit, QAbstractSpinBox, QToolTip, QProgressDialog
 
 from audio_engine import AudioEngine, SAMPLE_RATE, list_output_devices
+from stems import StemManager
+from waveview import WaveformView
 from i18n_shortcuts import LanguagePack
 from skin_parser import AtomixSkin, parse_atomix_skin, ButtonSpec, SliderSpec, TextZoneSpec
-from panels import AtomixBrowserPanels, AUDIO_EXTS
+from panels import AtomixBrowserPanels, AUDIO_EXTS, extra_string
 from shortcuts import ShortcutMap, is_momentary
 from paths import assets_dir
 from version import APP_NAME, __version__
@@ -80,6 +82,10 @@ class AtomixMP3Window(QWidget):
         # Audio Engine
         self.engine = AudioEngine()
         self.engine.start()
+        self.stems = StemManager(self.engine, self)
+        self.stems.changed.connect(lambda _chan: self.update())
+        self.wave_view = WaveformView(self.engine)
+        self._scratch_chan = 1
 
         # UI State
         self.active_deck = 1
@@ -129,6 +135,8 @@ class AtomixMP3Window(QWidget):
         if not selftest:
             self.load_settings()
         self._install_qt_translation()
+        self._apply_stem_options()
+        self.panels.options_changed.connect(self._apply_stem_options)
 
         # Preload the 2 bundled AtomixMP3 demo tracks so the user can test immediately!
         songs_dir = os.path.join(assets_dir, "Sample Songs")
@@ -150,7 +158,7 @@ class AtomixMP3Window(QWidget):
     def _on_frame(self):
         # Stop scratching when the mouse is held still on the rhythm display
         if self._drag_rhythm and time.monotonic() - self._last_scratch_move > 0.05:
-            self.engine.decks[self.active_deck].scratch_vel = 0.0
+            self.engine.decks[self._scratch_chan].scratch_vel = 0.0
         if self.automix_on:
             self._automix_step()
         self.update()
@@ -310,6 +318,7 @@ class AtomixMP3Window(QWidget):
         if not self.selftest:
             self.save_settings()
         self.engine.stop_recording()
+        self.stems.stop()
         self.engine.stop()
         self.panels.bpm.shutdown()
         QApplication.instance().removeEventFilter(self)
@@ -332,7 +341,19 @@ class AtomixMP3Window(QWidget):
         # The panels already loaded the file into the shared LanguagePack
         self.lang_path = xml_path
         self._install_qt_translation()
+        self._apply_stem_options()
         self.update()
+
+    def _apply_stem_options(self):
+        """'Stems IA' option -> stem manager; stem button labels in the current language."""
+        mode = self.panels.opt_ai_stems
+        self.stems.ai_enabled = mode != "off"
+        use_gpu = mode == "gpu"
+        if self.stems.use_gpu != use_gpu:
+            self.stems.use_gpu = use_gpu
+            self.stems._sep = None  # recreated with the new provider on the next separation
+        names = {"vocals": "StemVocals", "drums": "StemDrums", "bass": "StemBass", "other": "StemOther"}
+        self.wave_view.labels = {k: extra_string(self.lang, v) for k, v in names.items()}
 
     def _install_qt_translation(self):
         """Qt's own strings (key names like 'Espacio', Yes/No buttons) in the app language."""
@@ -455,6 +476,7 @@ class AtomixMP3Window(QWidget):
         if self.engine.auto_pitch_reset:
             d.pitch = 0.5
         self.panels.note_played(path)
+        self.stems.track_loaded(chan)
         self.update()
 
     # ---------- Slider Value Accessors ----------
@@ -573,6 +595,13 @@ class AtomixMP3Window(QWidget):
         p.end()
 
     def _paint_rhythm(self, p: QPainter):
+        if self.waveform_style == "modern":
+            self.wave_view.paint(p, self.skin.rhythm)
+        else:
+            self._paint_rhythm_classic(p)
+
+    def _paint_rhythm_classic(self, p: QPainter):
+        """The original AtomixMP3 energy curves (skin textures), kept as an option."""
         r = self.skin.rhythm
         p.save()
         p.setClipRect(r.x, r.y, r.w, r.h)
@@ -835,7 +864,7 @@ class AtomixMP3Window(QWidget):
         if self._drag_rhythm:
             dx = pt.x() - self._drag_rhythm_x
             self._drag_rhythm_x = pt.x()
-            d = self.engine.decks[self.active_deck]
+            d = self.engine.decks[self._scratch_chan]
             d.scratching = True
             d.scratch_vel = float(np.clip(-dx * 0.25, -4.0, 4.0))
             self._last_scratch_move = time.monotonic()
@@ -918,9 +947,21 @@ class AtomixMP3Window(QWidget):
             self.update()
             return
 
-        # 3. Rhythm scratch
+        # 3. Rhythm display: stem buttons, else scratch (the lane's deck in the modern view)
         r = self.skin.rhythm
         if r.x <= pt.x() < r.x + r.w and r.y <= pt.y() < r.y + r.h:
+            if self.waveform_style == "modern":
+                hit = self.wave_view.hit_stem(r, pt.x(), pt.y())
+                if hit:
+                    self.engine.decks[hit[0]].toggle_stem(hit[1])
+                    self.update()
+                    return
+                if not self.wave_view.in_wave(r, pt.x(), pt.y()):
+                    return
+                lanes = self.wave_view.lanes(r)
+                self._scratch_chan = 1 if pt.y() < lanes[2].y() else 2
+            else:
+                self._scratch_chan = self.active_deck
             if self.panels.opt_scratch == "Disabled":
                 return
             self._drag_rhythm = True
@@ -937,6 +978,21 @@ class AtomixMP3Window(QWidget):
 
         # 5. Window drag
         self._drag_window_pos = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
+
+    @property
+    def waveform_style(self) -> str:
+        return getattr(self.panels, "opt_waveform", "modern")
+
+    def wheelEvent(self, event):
+        """Mouse wheel over the waveforms zooms them in/out."""
+        pt = event.position().toPoint()
+        r = self.skin.rhythm
+        if self.waveform_style == "modern" and self.wave_view.in_wave(r, pt.x(), pt.y()):
+            self.wave_view.zoom(event.angleDelta().y() / 120.0)
+            self.update()
+            event.accept()
+            return
+        super().wheelEvent(event)
 
     def mouseDoubleClickEvent(self, event: QMouseEvent):
         pt = event.position().toPoint()
@@ -958,8 +1014,8 @@ class AtomixMP3Window(QWidget):
         self._drag_window_pos = None
         if self._drag_rhythm:
             self._drag_rhythm = False
-            self.engine.decks[self.active_deck].scratching = False
-            self.engine.decks[self.active_deck].scratch_vel = 0.0
+            self.engine.decks[self._scratch_chan].scratching = False
+            self.engine.decks[self._scratch_chan].scratch_vel = 0.0
         self._drag_slider = None
 
         if self._down_btn is not None:
@@ -1207,6 +1263,11 @@ class AtomixMP3Window(QWidget):
             d.bass = d.medium = d.high = 0.5
             d.kill_bass = d.kill_medium = d.kill_high = False
             d._eq_dirty = True
+        elif action in ("stem_vocals", "stem_drums", "stem_bass", "stem_other"):
+            d.toggle_stem(action[5:])
+        elif action in ("stem_acapella", "stem_instrumental", "stem_reset"):
+            for k in d.stem_on:
+                d.set_stem(k, action == "stem_reset" or (k == "vocals") == (action == "stem_acapella"))
         elif action == "level_up":
             d.level = min(1.0, d.level + 0.05)
         elif action == "level_down":
@@ -1295,6 +1356,18 @@ def _selftest(app) -> int:
         while time.time() - t0 < 2.0:
             app.processEvents()
             time.sleep(0.01)
+        # AI stems in the worker process (proves onnxruntime + model + freeze_support in the build)
+        from stems import demucs_available
+        ai_ok = None
+        if demucs_available():
+            t1 = time.time()
+            while time.time() - t1 < 180 and e.decks[1].stem_source != "ai":
+                app.processEvents()
+                time.sleep(0.05)
+            ai_ok = e.decks[1].stem_source == "ai"
+            stems_info = f"{e.decks[1].stem_source} in {time.time() - t1:.1f} s ({win.stems.provider})"
+        else:
+            stems_info = f"{e.decks[1].stem_source} (no AI model)"
         checks = {
             "version": __version__,
             "assets": os.path.isdir(assets_dir()),
@@ -1306,9 +1379,11 @@ def _selftest(app) -> int:
             "shortcuts": len(win.shortcuts.bindings),
             "languages": len(win.panels.language_files()),
             "last_error": e.last_error,
+            "stems": stems_info,
+            "stems_error": win.stems.last_error,
         }
         report = [f"{k}: {v}" for k, v in checks.items()]
-        code = 0 if checks["assets"] and checks["decks_loaded"] and checks["audio_running"] else 1
+        code = 0 if checks["assets"] and checks["decks_loaded"] and checks["audio_running"] and ai_ok is not False else 1
         win.panels.opt_security = "None"
         win.close()
     except Exception:  # report, never hang
@@ -1360,4 +1435,7 @@ def main():
 
 
 if __name__ == "__main__":
+    # The AI-stems worker is a child process: in the frozen .exe this runs it and exits
+    import multiprocessing
+    multiprocessing.freeze_support()
     main()

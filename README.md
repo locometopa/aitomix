@@ -11,13 +11,46 @@ app/            código
   panels.py       panel inferior (ficheros, búsqueda, samples, efectos, grabación, opciones)
   audio_engine.py motor de audio (decodificación, BPM, EQ, efectos, Master Tempo, salidas)
   shortcuts.py    atajos de teclado y sus diálogos
+  waveview.py     ondas para mezclar (2 carriles, 3 bandas, rejilla de beats, fase, botones de stems)
+  stems.py        stems: rápidos por EQ al cargar, luego IA (Demucs) en segundo plano + caché
+  stems_demucs.py separación con Demucs (htdemucs) en ONNX Runtime (GPU DirectML o CPU)
   updater.py      actualizaciones desde GitHub Releases
   version.py      versión y repositorio de actualizaciones
   paths.py        rutas (recursos / datos de usuario)
-assets/         skins, idiomas, samples, canciones de demo, imágenes de la UI original
+assets/         skins (Default, Negro, Moderna), idiomas, samples, canciones de demo, UI original
+  models/         htdemucs.onnx (no está en git: 174 MB; ver abajo)
 installer/      build.ps1, aitomix.spec (PyInstaller), aitomix.iss (Inno Setup), icono
+tools/          generadores de las skins Negro/Moderna y exportación/comprobación de Demucs
 tests/          pruebas (python tests/run_all.py)
 ```
+
+### Modelo de stems IA
+
+`assets/models/htdemucs.onnx` pesa 174 MB, más de lo que GitHub admite por fichero, así que
+no se sube. Sin él la app funciona igual pero solo con los stems rápidos. Para regenerarlo
+(crea `.venv-export` con PyTorch solo para exportar; la app no usa PyTorch):
+
+```powershell
+py -3.12 -m venv .venv-export
+.venv-export\Scripts\python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+.venv-export\Scripts\python -m pip install demucs --no-deps
+.venv-export\Scripts\python -m pip install einops julius openunmix omegaconf pyyaml dora-search tqdm onnx onnxscript onnxruntime-directml av numpy scipy
+.venv-export\Scripts\python tools\export_demucs_onnx.py
+```
+
+## Ondas y stems
+
+- **Ondas** (Opciones → *Ondas: Modernas/Clásicas*): un carril por plato (A arriba, B abajo) a la
+  misma escala de tiempo real, así que con los platos sincronizados las líneas de beat
+  coinciden en vertical. Colores por banda: graves azul, medios ámbar, agudos blanco. Rejilla
+  de beats (compases más marcados), cue en amarillo, loop en verde, y entre los carriles una
+  barra de fase: verde = en fase, amarillo/rojo = desfasado. La rueda del ratón hace zoom.
+- **Stems** (VOZ / BAT / BAJ / RES a la izquierda de cada carril, o atajos de teclado
+  *Stems*): al cargar una canción hay stems rápidos por EQ en un par de segundos; después
+  Demucs separa los reales en segundo plano (el porcentaje sale junto al BPM) y cambian solos
+  a **IA**. Quedan en caché en `%APPDATA%\AITOMIX\stems` (máx. 3 GB). Opciones → *Stems IA*:
+  Activo (GPU con DirectML, o CPU si no hay) / Solo CPU / Inactivo. Demucs corre en un
+  proceso aparte para no cortar nunca el audio.
 
 Datos del usuario: ajustes en el registro (`HKCU\Software\AtomixMP3Replica`), caché de BPM
 y descargas en `%APPDATA%\AITOMIX`. Ni las actualizaciones ni la desinstalación los borran.
