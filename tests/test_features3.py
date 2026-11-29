@@ -161,3 +161,18 @@ ok(d2.fx_filter and abs(d2.fx_filter_cutoff - 0.6) < 1e-9, "keyboard: filter tow
 win.execute_action("filter_off", "right"); ok(not d2.fx_filter, "keyboard: filter off")
 win.grab()
 win.load_skin(os.path.join(ASSETS, "Skins", "Default.xml")); pump(0.1)
+
+# ---------- visuals ----------
+from visuals import VisualsWindow, MODES as VMODES
+d1.pos = SR * 30; d1.playing = True
+P._open_visuals_dialog(); pump(0.8)
+vw = P.visuals_window
+ok(vw.isVisible() and vw._tap in e.taps, "Visuales: window open, fed by the master output")
+ok(vw._bars.max() > 0.1 and np.count_nonzero(vw._bars > 0.01) > 40, f"spectrum follows the music ({np.count_nonzero(vw._bars > 0.01)} of 48 bars moving)")
+seen = set()
+for _ in range(len(VMODES)):
+    seen.add(vw.mode); vw.next_mode(); pump(0.1); vw.grab()
+ok(seen == set(VMODES), "four effects: espectro, túnel, osciloscopio, estrellas")
+vw.close(); pump(0.1)
+ok(vw._tap not in e.taps, "closing releases the audio tap")
+d1.playing = False

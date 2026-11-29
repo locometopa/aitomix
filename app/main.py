@@ -462,6 +462,9 @@ class AtomixMP3Window(QWidget):
         self.stems.stop()
         self.midi.close()
         self.panels.broadcaster.stop()
+        vw = getattr(self.panels, "visuals_window", None)
+        if vw is not None:
+            vw.close()
         self.engine.stop()
         self.panels.bpm.shutdown()
         self._remember_tracks()

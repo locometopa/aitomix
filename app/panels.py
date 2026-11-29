@@ -3227,7 +3227,24 @@ class AtomixBrowserPanels(QStackedWidget):
             self.skin_changed.emit(dlg.selected_xml)
 
     def _open_visuals_dialog(self):
-        QMessageBox.information(self, "Plugins visuales", "Vissdk.dll (Visual Plugin SDK) disponible.")
+        """Full-screen visuals (second screen if there is one): see visuals.py."""
+        from visuals import VisualsWindow
+        old = getattr(self, "visuals_window", None)
+        if old is not None and old.isVisible():
+            old.raise_()
+            return
+        win = self.window()
+
+        def title():
+            e = self.engine
+            d1, d2 = e.decks[1], e.decks[2]
+            d = d1 if (d1.playing and (not d2.playing or e.crossfader < 0.5)) else (d2 if d2.playing else None)
+            return f"{d.author} - {d.title}" if d is not None and d.title else ""
+        self.visuals_window = VisualsWindow(self.engine, title)
+        self.visuals_window.open_on_best_screen()
+        from PySide6.QtWidgets import QApplication
+        if len(QApplication.screens()) > 1:
+            win.activateWindow()                 # projector on the 2nd screen: keep mixing on the 1st
 
     def _open_shortcuts_dialog(self):
         if self.shortcut_map is not None:
