@@ -145,3 +145,19 @@ win.execute_action("fxsound_horn", "default", True)
 ok(sir.mode == "horn" and sir.on, "shortcut 'Bocina de aire' plays it while held")
 win.execute_action("fxsound_horn", "default", False); ok(not sir.on, "…and stops on release")
 sir.mode = "rise"
+
+# ---------- filter always at hand ----------
+from skin_parser import parse_atomix_skin
+mod = parse_atomix_skin(os.path.join(ASSETS, "Skins", "Moderna.xml"))
+flt = {x.chan: x for x in mod.sliders if x.action == "filter"}
+ok(set(flt) == {1, 2} and all(x.orientation == "round" for x in flt.values()), "Moderna: a FILTER knob per deck")
+win.load_skin(os.path.join(ASSETS, "Skins", "Moderna.xml")); pump(0.1)
+sl = next(x for x in win.skin.sliders if x.action == "filter" and x.chan == 1)
+win._set_slider_value(sl, 0.2)
+ok(d1.fx_filter and d1.fx_filter_cutoff == 0.2, "turning it left: low-pass")
+win._set_slider_value(sl, 0.5); ok(not d1.fx_filter, "centre: off")
+win.execute_action("filter_up", "right"); win.execute_action("filter_up", "right")
+ok(d2.fx_filter and abs(d2.fx_filter_cutoff - 0.6) < 1e-9, "keyboard: filter towards high-pass on deck B")
+win.execute_action("filter_off", "right"); ok(not d2.fx_filter, "keyboard: filter off")
+win.grab()
+win.load_skin(os.path.join(ASSETS, "Skins", "Default.xml")); pump(0.1)

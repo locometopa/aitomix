@@ -471,4 +471,14 @@
 		<pos x="754" y="1"/>
 		<over x="754" y="601"/>
 	</button>
+	<slider action="filter" chan="1" orientation="round" dblclick="reset">
+		<size width="18" height="18"/>
+		<pos x="300" y="224"/>
+		<fader sensibility="200"><pos x="0" y="1627" nb="19"/><over x="0" y="1647" nb="19"/></fader>
+	</slider>
+	<slider action="filter" chan="2" orientation="round" dblclick="reset">
+		<size width="18" height="18"/>
+		<pos x="482" y="224"/>
+		<fader sensibility="200"><pos x="0" y="1627" nb="19"/><over x="0" y="1647" nb="19"/></fader>
+	</slider>
 </AtomixSkin>

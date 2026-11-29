@@ -21,7 +21,13 @@ from PySide6.QtGui import (QColor, QFont, QGuiApplication, QImage, QLinearGradie
 from skin_parser import parse_atomix_skin  # noqa: E402
 
 SKINS = os.path.join(ROOT, "assets", "Skins")
-W, H = 800, 1625
+W, H = 800, 1667
+# FILTER knob per deck (one knob: left = low-pass, right = high-pass), below each volume fader.
+# Frame strips go below the original sprite area (y >= 1627). Only for this generator's skins.
+FILTER_KNOBS = {1: (300, 224), 2: (482, 224)}
+FILTER_SIZE, FILTER_NB = 18, 19
+FILTER_STRIPS = {"pos": (0, 1627), "over": (0, 1647)}
+WITH_FILTER = True
 NAME = "Moderna"      # skin file name / footer (make_party_skin.py reuses this generator)
 SUBTITLE = "DJ MIXER"
 
@@ -148,7 +154,55 @@ def pitch_band(p, chan, color, dx=0, dy=0):
     p.drawPath(band_path(cx + dx, cy + dy, PITCH[0], PITCH[1], a0 + 2, a1 - 2))
 
 
+def draw_filter_wells(p):
+    if not WITH_FILTER:
+        return
+    for chan, (x, y) in FILTER_KNOBS.items():
+        p.setBrush(QColor("#0A0B0E"))
+        p.setPen(QPen(DECK[chan], 1))
+        p.drawEllipse(QRectF(x - 1, y - 1, FILTER_SIZE + 2, FILTER_SIZE + 2))
+
+
+def draw_filter_strips(p):
+    """Knob frames for the FILTER knobs: centre = off, the arc grows left (LP) or right (HP)."""
+    if not WITH_FILTER:
+        return
+    for key, (sx, sy) in FILTER_STRIPS.items():
+        over = key == "over"
+        for i in range(FILTER_NB):
+            x = sx + i * FILTER_SIZE
+            p.fillRect(x, sy, FILTER_SIZE, FILTER_SIZE, PANEL2)
+            c = QPointF(x + FILTER_SIZE / 2, sy + FILTER_SIZE / 2)
+            rad = FILTER_SIZE / 2 - 1
+            g = QRadialGradient(c, rad)
+            g.setColorAt(0, QColor("#3A404D") if over else QColor("#2E333E"))
+            g.setColorAt(1, QColor("#1A1D24"))
+            p.setBrush(g)
+            p.setPen(QPen(GREEN if over else QColor("#3A4150"), 1))
+            p.drawEllipse(c, rad, rad)
+            val = i / (FILTER_NB - 1)
+            ang = math.radians(-135 + 270 * val)
+            col = QColor("#F2F4F8") if i == (FILTER_NB - 1) // 2 else (QColor("#4D8DFF") if val < 0.5 else QColor("#FF9F1C"))
+            p.setPen(QPen(col, 1.6))
+            p.drawLine(QPointF(c.x() + rad * 0.2 * math.sin(ang), c.y() - rad * 0.2 * math.cos(ang)),
+                       QPointF(c.x() + rad * 0.85 * math.sin(ang), c.y() - rad * 0.85 * math.cos(ang)))
+
+
+def filter_xml() -> str:
+    if not WITH_FILTER:
+        return ""
+    out = ""
+    for chan, (x, y) in FILTER_KNOBS.items():
+        out += (f'\t<slider action="filter" chan="{chan}" orientation="round" dblclick="reset">\n'
+                f'\t\t<size width="{FILTER_SIZE}" height="{FILTER_SIZE}"/>\n\t\t<pos x="{x}" y="{y}"/>\n'
+                f'\t\t<fader sensibility="200"><pos x="{FILTER_STRIPS["pos"][0]}" y="{FILTER_STRIPS["pos"][1]}" nb="{FILTER_NB}"/>'
+                f'<over x="{FILTER_STRIPS["over"][0]}" y="{FILTER_STRIPS["over"][1]}" nb="{FILTER_NB}"/></fader>\n'
+                f'\t</slider>\n')
+    return out
+
+
 def draw_mixer_static(p, skin):
+    draw_filter_wells(p)
     # level fader slots
     for s in skin.sliders:
         if s.action == "level":
@@ -515,6 +569,8 @@ def main(browser=None, title=None):
             p.setPen(Qt.PenStyle.NoPen)
             p.drawRoundedRect(QRectF(bt.clipmask[0] + bt.w // 2 - 6, bt.clipmask[1] + 16, 12, bt.h - 32), 6, 6)
 
+    draw_filter_strips(p)
+
     # 7. classic <rhythm> textures (only used with 'Ondas: Clásicas')
     r = skin.rhythm
     for (x, y), c in ((r.chan1, DECK[1]), (r.chan2, DECK[2]), (r.both, QColor("#F2F2F2"))):
@@ -563,6 +619,7 @@ def write_xml(browser=None, title="AITOMIX Moderna"):
     xml = xml.replace('font="tahoma"', 'font="Segoe UI"')
     xml = xml.replace('color="blue"', 'color="#38D39F"')
     xml = xml.replace('color="#F0F0FF"', 'color="#F2F4F8"').replace('color="#CCCCFF"', 'color="#9AA3B5"')
+    xml = xml.replace("</AtomixSkin>", filter_xml() + "</AtomixSkin>")
     with open(os.path.join(SKINS, f"{NAME}.xml"), "wb") as f:
         f.write(xml.encode("cp1252"))
 

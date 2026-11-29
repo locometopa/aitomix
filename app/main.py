@@ -58,7 +58,7 @@ BUTTON_TOOLTIPS = {
 }
 SLIDER_TOOLTIPS = {
     "crossfader": "Crossfader", "song_pos": "SongPos", "pitch": "Pitch", "level": "Level",
-    "bass": "Bass", "medium": "Medium", "high": "High", "gain": "Gain",
+    "bass": "Bass", "medium": "Medium", "high": "High", "gain": "Gain", "filter": "Filter",
 }
 
 
@@ -1615,6 +1615,17 @@ class AtomixMP3Window(QWidget):
                 d.key_shift = self._key_match_shift(chan)
             else:
                 d.key_shift = 0 if action == "key_reset" else int(max(-6, min(6, d.key_shift + (1 if action == "key_up" else -1))))
+        elif action in ("filter_down", "filter_up", "filter_off"):
+            # one-knob DJ filter from the keyboard: down = towards low-pass, up = towards high-pass
+            cur = d.fx_filter_cutoff if d.fx_filter else 0.5
+            v = 0.5 if action == "filter_off" else min(1.0, max(0.0, cur + (0.05 if action == "filter_up" else -0.05)))
+            if abs(v - 0.5) < 0.03:
+                if d.fx_filter:
+                    d.set_effect("filter", False)
+            else:
+                d.fx_filter_cutoff = v
+                if not d.fx_filter:
+                    d.set_effect("filter", True)
         elif action == "quantize_toggle":
             self.panels._cyc_quantize()
         elif action in ("pad1", "pad2", "pad3", "pad4"):
