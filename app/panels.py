@@ -48,6 +48,8 @@ from skin_parser import recolor_qimage
 from paths import user_data_dir
 from version import APP_NAME, UPDATE_REPO, __version__
 from shortcuts import ShortcutConfigDialog
+from effects import EFFECTS, DEFAULT_SLOTS
+from fxrack import FxRack, FxTheme, StemPadWidget
 
 AUDIO_EXTS = (".mp3", ".wav", ".wma", ".flac", ".ogg", ".m4a")
 CHROMA_RGB = (140, 98, 57)
@@ -1358,287 +1360,6 @@ class SampleStripWidget(QWidget):
             self.pad.setText(text)
 
 
-# ---------- Exact Effect Column (1 of 6: 3 for Deck 1 + 3 for Deck 2) ----------
-
-# Built-in effects: key -> (display name, Deck attributes driven by the TriSliders)
-EFFECTS: dict[str, tuple[str, tuple[str, ...]]] = {
-    "brake": ("Brake", ("fx_brake_rate",)),
-    "flanger": ("Flanger", ("fx_flanger_depth", "fx_flanger_rate")),
-    "overloop": ("Over-Loop", ("fx_overloop_len", "fx_overloop_mix")),
-    "echo": ("Echo", ("fx_echo_feedback", "fx_echo_time")),
-    "filter": ("Filter", ("fx_filter_cutoff", "fx_filter_reso")),
-}
-
-
-class EffectColumnWidget(QWidget):
-    """Matches Screenshot 4: Framed gear tile + Name + Eject button + 1 or 2 TriSliders.
-
-    The column is a slot bound to one deck; its eject button swaps the effect in
-    the slot (the original loaded effect DLLs here; we offer the built-in ones).
-    The gear tile always mirrors the deck's real effect state.
-    """
-
-    def __init__(self, deck, effect: str, sheet: UISpriteSheet, siblings: list, parent=None):
-        super().__init__(parent)
-        self.sheet = sheet
-        self.deck = deck
-        self.effect = effect
-        self.siblings = siblings  # the other slots of the same deck
-        self.active = False
-        self.frame = 0
-        self.setObjectName("fxCol")
-        self.setStyleSheet("QWidget#fxCol { border: 1px solid #535393; background: transparent; }")
-
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(4, 4, 4, 4)
-        lay.setSpacing(3)
-
-        # Framed gear tile
-        self.gear_lbl = QLabel()
-        self.gear_lbl.setFixedSize(99, 115)
-        self.gear_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.gear_lbl.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.gear_lbl.setStyleSheet("border: 1px solid #535393; background: transparent;")
-        self.gear_lbl.mousePressEvent = lambda e: self._toggle()
-        self._update_gear()
-        g_row = QHBoxLayout()
-        g_row.addStretch()
-        g_row.addWidget(self.gear_lbl)
-        g_row.addStretch()
-        lay.addLayout(g_row)
-
-        # Name + Eject button (idx=14)
-        mid = QHBoxLayout()
-        mid.setContentsMargins(4, 0, 2, 0)
-        self.name_lbl = QLabel()
-        self.name_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.name_lbl.setStyleSheet("border: none; color: #F0F0FF; font-size: 11px;")
-        mid.addWidget(self.name_lbl, 1)
-        b_load = SpriteButton(
-            sheet.circle_btn(14, 0), sheet.circle_btn(14, 1), sheet.circle_btn(14, 2),
-            tooltip="Cargar una librería de Efectos"
-        )
-        b_load.clicked.connect(self._choose_effect)
-        self.b_load = b_load
-        mid.addWidget(b_load)
-        lay.addLayout(mid)
-
-        # 1 or 2 TriSliders
-        s_row = QHBoxLayout()
-        s_row.setSpacing(14)
-        s_row.addStretch()
-        self.sliders = [TriSlider(sheet, 0.5), TriSlider(sheet, 0.5)]
-        for i, s in enumerate(self.sliders):
-            s.valueChanged.connect(lambda v, i=i: self._on_param(i, v))
-            s_row.addWidget(s)
-        s_row.addStretch()
-        lay.addLayout(s_row)
-        self._bind()
-
-    def _bind(self):
-        name, params = EFFECTS[self.effect]
-        self.name_lbl.setText(name)
-        for i, s in enumerate(self.sliders):
-            if i < len(params):
-                s.value = float(getattr(self.deck, params[i]))
-                s.setVisible(True)
-                s.update()
-            else:
-                s.setVisible(False)
-
-    def _on_param(self, i: int, v: float):
-        params = EFFECTS[self.effect][1]
-        if i < len(params):
-            setattr(self.deck, params[i], v)
-
-    def set_effect(self, effect: str):
-        if effect == self.effect or effect not in EFFECTS:
-            return
-        if getattr(self.deck, f"fx_{self.effect}", False):
-            self.deck.set_effect(self.effect, False)
-        self.effect = effect
-        self._bind()
-        self.tick()
-
-    def _choose_effect(self):
-        used = {s.effect for s in self.siblings if s is not self}
-        menu = QMenu(self)
-        for key, (name, _) in EFFECTS.items():
-            a = menu.addAction(name)
-            a.setCheckable(True)
-            a.setChecked(key == self.effect)
-            a.setEnabled(key not in used)
-            a.setData(key)
-        act = menu.exec(self.b_load.mapToGlobal(self.b_load.rect().bottomLeft()))
-        if act is not None:
-            self.set_effect(act.data())
-
-    def _toggle(self):
-        self.deck.set_effect(self.effect, not getattr(self.deck, f"fx_{self.effect}", False))
-        self.tick()
-
-    def tick(self):
-        on = bool(getattr(self.deck, f"fx_{self.effect}", False))
-        if on:
-            self.frame = (self.frame + 1) % 2
-        if on or on != self.active:
-            self.active = on
-            self._update_gear()
-
-    def _update_gear(self):
-        self.gear_lbl.setPixmap(self.sheet.gear_tile(self.active, self.frame))
-
-
-# ---------- Stems pad (Effects panel, between the deck A and deck B effects) ----------
-
-STEM_PAD = [("vocals", "VOZ", "#38D39F"), ("drums", "BAT", "#FF9F1C"),
-            ("bass", "BAJ", "#4D8DFF"), ("other", "RES", "#C77DFF")]
-STEM_DECK_COLORS = {1: "#4D8DFF", 2: "#FF9F1C"}
-
-
-class StemPadWidget(QWidget):
-    """Stem mutes for both decks: per deck a header (A/B + EQ / IA / % status) and a 2 x 2
-    grid VOZ BAT / BAJ RES. Click toggles a part, right-click solos it, double-click on
-    the A/B header turns all parts back on."""
-
-    PAD_W = 84
-
-    def __init__(self, engine, parent=None):
-        super().__init__(parent)
-        self.engine = engine
-        self.labels = {k: lbl for k, lbl, _ in STEM_PAD}
-        self.status_text = {"eq": "EQ", "ai": "IA"}
-        self._state = None
-        self.setObjectName("stemPad")
-        self.setStyleSheet("QWidget#stemPad { border: 1px solid #535393; background: transparent; }")
-        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        self.setFixedWidth(self.PAD_W)
-        self.setMouseTracking(True)
-
-    def set_labels(self, labels: dict, tooltip: str = ""):
-        self.labels.update(labels)
-        if tooltip:
-            self.setToolTip(tooltip)
-        self.update()
-
-    # ---------- geometry ----------
-    def deck_rects(self) -> dict[int, tuple]:
-        """chan -> (header rect, {stem key: button rect})."""
-        from PySide6.QtCore import QRect
-        m = 5
-        title_h = 15
-        inner_w = self.width() - 2 * m
-        block_h = (self.height() - title_h - 2 * m) // 2
-        out = {}
-        for i, chan in enumerate((1, 2)):
-            y = title_h + m + i * block_h
-            head = QRect(m, y, inner_w, 16)
-            bw = (inner_w - 4) // 2
-            bh = max(14, min(30, (block_h - 16 - 10) // 2))
-            btns = {}
-            for j, (key, _, _) in enumerate(STEM_PAD):
-                btns[key] = QRect(m + (j % 2) * (bw + 4), y + 19 + (j // 2) * (bh + 4), bw, bh)
-            out[chan] = (head, btns)
-        return out
-
-    def hit(self, x: int, y: int):
-        for chan, (head, btns) in self.deck_rects().items():
-            if head.contains(x, y):
-                return chan, None
-            for key, rect in btns.items():
-                if rect.contains(x, y):
-                    return chan, key
-        return None
-
-    # ---------- interaction ----------
-    def mousePressEvent(self, event):
-        h = self.hit(int(event.position().x()), int(event.position().y()))
-        if not h or h[1] is None:
-            return
-        chan, key = h
-        d = self.engine.decks[chan]
-        if event.button() == Qt.MouseButton.RightButton:
-            for k in d.stem_on:
-                d.set_stem(k, k == key)
-        elif event.button() == Qt.MouseButton.LeftButton:
-            d.toggle_stem(key)
-        self.tick()
-
-    def mouseDoubleClickEvent(self, event):
-        h = self.hit(int(event.position().x()), int(event.position().y()))
-        if h and h[1] is None:
-            d = self.engine.decks[h[0]]
-            for k in d.stem_on:
-                d.set_stem(k, True)
-            self.tick()
-        elif h:
-            self.mousePressEvent(event)
-
-    def tick(self):
-        state = tuple((d.stems is not None, d.stem_source, round(d.stem_progress, 2), tuple(d.stem_on.values()))
-                      for d in (self.engine.decks[1], self.engine.decks[2]))
-        if state != self._state:
-            self._state = state
-            self.update()
-
-    # ---------- painting ----------
-    def paintEvent(self, event):
-        from PySide6.QtCore import QRectF
-        from PySide6.QtGui import QFont, QPen
-        from PySide6.QtWidgets import QStyle, QStyleOption
-        p = QPainter(self)
-        opt = QStyleOption()
-        opt.initFrom(self)
-        self.style().drawPrimitive(QStyle.PrimitiveElement.PE_Widget, opt, p, self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        f = QFont("Segoe UI")
-        f.setPixelSize(10)
-        f.setBold(True)
-        p.setFont(f)
-        p.setPen(QColor("#F0F0FF"))
-        p.drawText(self.rect().adjusted(0, 3, 0, 0), Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop, "STEMS")
-        for chan, (head, btns) in self.deck_rects().items():
-            d = self.engine.decks[chan]
-            col = QColor(STEM_DECK_COLORS[chan])
-            f.setPixelSize(11)
-            f.setBold(True)
-            p.setFont(f)
-            p.setPen(col)
-            p.drawText(head, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, "A" if chan == 1 else "B")
-            if d.samples is not None:
-                if d.stem_progress >= 0:
-                    st, stc = f"IA {int(d.stem_progress * 100)}%", QColor("#FFD400")
-                elif d.stem_source:
-                    st = self.status_text.get(d.stem_source, "")
-                    stc = QColor("#38D39F") if d.stem_source == "ai" else QColor(170, 170, 180)
-                else:
-                    st, stc = "…", QColor(170, 170, 180)
-                f.setPixelSize(9)
-                p.setFont(f)
-                p.setPen(stc)
-                p.drawText(head, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, st)
-            f.setPixelSize(10)
-            p.setFont(f)
-            ready = d.stems is not None
-            for key, rect in btns.items():
-                colour = QColor(next(c for k, _, c in STEM_PAD if k == key))
-                rf = QRectF(rect).adjusted(0.5, 0.5, -0.5, -0.5)
-                if d.stem_on[key]:
-                    bg = QColor(colour)
-                    bg.setAlpha(235 if ready else 90)
-                    p.setBrush(bg)
-                    p.setPen(Qt.PenStyle.NoPen)
-                    p.drawRoundedRect(rf, 4, 4)
-                    p.setPen(QColor(10, 10, 14))
-                else:
-                    p.setBrush(QColor(20, 20, 28, 200))
-                    p.setPen(QPen(colour, 1))
-                    p.drawRoundedRect(rf, 4, 4)
-                    p.setPen(QColor(colour.red(), colour.green(), colour.blue(), 210))
-                p.drawText(rect, Qt.AlignmentFlag.AlignCenter, self.labels.get(key, key[:3].upper()))
-        p.end()
-
-
 # ---------- Main 6-Panel Container ----------
 
 class AtomixBrowserPanels(QStackedWidget):
@@ -1727,6 +1448,10 @@ class AtomixBrowserPanels(QStackedWidget):
                 ss = ss.replace(color, getattr(s, attr))
             if ss != wdg.styleSheet():
                 wdg.setStyleSheet(ss)
+        if getattr(self, "fx_theme", None) is not None:
+            self.fx_theme.from_spec(s)
+            for wdg in [*self.fx_racks, *self.fx_cols, self.stem_pad]:
+                wdg.update()
         rc = getattr(s, "recolor", None)
         if rc is not None or getattr(self, "_recolored", False):
             for wdg in self.findChildren(QWidget):
@@ -2347,30 +2072,22 @@ class AtomixBrowserPanels(QStackedWidget):
         if fn:
             self.sample_strips[idx].set_sample(fn)
 
-    # ---------- 3: EFFECTS (Screenshot 4 — 3 Deck 1 + gap + 3 Deck 2) ----------
+    # ---------- 3: EFFECTS (rack A | stems | rack B) ----------
     def _build_effects_panel(self):
         w = QWidget()
         lay = QHBoxLayout(w)
-        lay.setContentsMargins(2, 2, 2, 2)
-        lay.setSpacing(2)
-
-        self.fx_cols: list[EffectColumnWidget] = []
-
-        def make_deck_slots(chan: int):
-            siblings: list[EffectColumnWidget] = []
-            for effect in ("brake", "flanger", "overloop"):  # original default slots
-                col = EffectColumnWidget(self.engine.decks[chan], effect, self.sheet, siblings)
-                siblings.append(col)
-                self.fx_cols.append(col)
-                lay.addWidget(col, 1)
-
-        make_deck_slots(1)
-        # Center column (empty in the original): stem mutes for both decks
-        self.stem_pad = StemPadWidget(self.engine)
+        lay.setContentsMargins(4, 3, 4, 4)
+        lay.setSpacing(6)
+        self.fx_theme = FxTheme()
+        self.fx_theme.from_spec(self.spec)
+        self.fx_racks = [FxRack(self.engine, chan, DEFAULT_SLOTS, self.fx_theme, self.lang) for chan in (1, 2)]
+        self.fx_cols = [u for r in self.fx_racks for u in r.units]   # 3 per deck (shortcuts effect1..3)
+        # Centre column (empty in the original): stem mutes for both decks
+        self.stem_pad = StemPadWidget(self.engine, self.fx_theme)
         self.stem_pad.setToolTip(extra_string(self.lang, "StemTip"))
+        lay.addWidget(self.fx_racks[0], 1)
         lay.addWidget(self.stem_pad)
-        make_deck_slots(2)
-
+        lay.addWidget(self.fx_racks[1], 1)
         self.addWidget(w)
 
     # ---------- 4: RECORD (Screenshot 5 — centered options + centered START RECORDING pill) ----------
@@ -2740,6 +2457,10 @@ class AtomixBrowserPanels(QStackedWidget):
         """Re-applies every user-visible string from the current language file."""
         L = self.lang
         col = lambda k, d: L.get("Columns", k, d)
+        for u in self.fx_cols:
+            u._bind()
+        for r in self.fx_racks:
+            r.update()
         self.files_table.setHorizontalHeaderLabels(
             [col("Title", "Título"), col("Author", "Autor"), col("Bpm", "Bpm"), col("Comment", "Comentario")])
         self.search_table.setHorizontalHeaderLabels([col("Title", "Título"), col("Author", "Autor"), col("Path", "Ruta de Acceso")])

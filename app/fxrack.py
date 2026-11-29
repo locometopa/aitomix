@@ -1,0 +1,551 @@
+"""Effects panel: one rack per deck (A left, B right) with the stems column in between.
+
+Every element shares one look (theme colours from the skin, deck colour as accent):
+  - FxUnit: effect selector (menu grouped by category) / power pad / 1-3 knobs
+  - FxRack: deck header + its effect units
+  - StemPadWidget: VOZ BAT / BAJ RES per deck
+Effects come from effects.EFFECTS, so a new effect appears here without UI code.
+"""
+import math
+import time
+
+from PySide6.QtCore import QPointF, QRect, QRectF, Qt, Signal
+from PySide6.QtGui import QColor, QFont, QPainter, QPen, QPolygonF
+from PySide6.QtWidgets import QHBoxLayout, QMenu, QToolTip, QWidget
+
+from effects import CATEGORIES, EFFECTS, _t, tr
+
+DECK_COLORS = {1: "#4D8DFF", 2: "#FF9F1C"}
+STEM_PAD = [("vocals", "VOZ", "#38D39F"), ("drums", "BAT", "#FF9F1C"),
+            ("bass", "BAJ", "#4D8DFF"), ("other", "RES", "#C77DFF")]
+
+UI_TEXT = {
+    "effects": _t("EFECTOS", "EFFECTS", "EFFETS", "EFFEKTE"),
+    "on": _t("ON", "ON"), "off": _t("OFF", "OFF"),
+    "choose": _t("Elegir efecto", "Choose effect", "Choisir l'effet", "Effekt wählen"),
+    "knob_tip": _t("Arrastra arriba/abajo (Mayús = fino) · rueda · doble clic = valor inicial",
+                   "Drag up/down (Shift = fine) · wheel · double-click = default",
+                   "Glisser haut/bas (Maj = fin) · molette · double-clic = défaut",
+                   "Ziehen hoch/runter (Umschalt = fein) · Rad · Doppelklick = Standard"),
+    "pad_tip": _t("Activar / desactivar el efecto", "Switch the effect on / off",
+                  "Activer / désactiver l'effet", "Effekt ein / aus"),
+    "used": _t("en uso en otro hueco", "used in another slot", "utilisé ailleurs", "in anderem Slot"),
+}
+
+
+def _css_color(s: str, fallback: str) -> QColor:
+    s = (s or "").strip()
+    if s.startswith("rgba(") and s.endswith(")"):
+        try:
+            r, g, b, a = (float(x) for x in s[5:-1].split(","))
+            return QColor(int(r), int(g), int(b), int(a if a > 1 else a * 255))
+        except ValueError:
+            pass
+    c = QColor(s)
+    return c if c.isValid() and s.lower() != "transparent" else QColor(fallback)
+
+
+class FxTheme:
+    """Colours shared by every widget of the panel (updated when the skin changes)."""
+
+    def __init__(self):
+        self.text = QColor("#F0F0FF")
+        self.dim = QColor("#B8B8E0")
+        self.border = QColor("#535393")
+        self.over = QColor("#FFFF00")
+        self.card = QColor(8, 8, 18, 165)
+        self.inset = QColor(0, 0, 0, 120)
+        self.font = "Segoe UI"
+
+    def from_spec(self, spec):
+        self.text = _css_color(spec.text_color, "#F0F0FF")
+        self.dim = _css_color(getattr(spec, "header_color", "#B8B8E0"), "#B8B8E0")
+        self.border = _css_color(getattr(spec, "border_color", spec.selected_color), "#535393")
+        self.over = _css_color(spec.over_color, "#FFFF00")
+
+
+def _font(theme: FxTheme, px: int, bold: bool = False) -> QFont:
+    f = QFont(theme.font)
+    f.setPixelSize(px)
+    f.setBold(bold)
+    return f
+
+
+def paint_card(p: QPainter, theme: FxTheme, rect: QRectF, border: QColor | None = None, radius: float = 6):
+    p.setBrush(theme.card)
+    p.setPen(QPen(border or theme.border, 1))
+    p.drawRoundedRect(rect.adjusted(0.5, 0.5, -0.5, -0.5), radius, radius)
+
+
+def paint_header(p: QPainter, theme: FxTheme, rect: QRect, letter: str, title: str, accent: QColor, status=None):
+    """Rack / pad header: deck letter in its colour + title (+ status on the right)."""
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(accent)
+    p.drawRoundedRect(QRectF(rect.x(), rect.y() + 3, 3, rect.height() - 6), 1.5, 1.5)
+    x = rect.x() + 8
+    if letter:
+        p.setFont(_font(theme, 12, True))
+        p.setPen(accent)
+        p.drawText(QRect(x, rect.y(), 14, rect.height()), Qt.AlignmentFlag.AlignVCenter, letter)
+        x += 14
+    p.setFont(_font(theme, 10, True))
+    p.setPen(theme.dim)
+    p.drawText(QRect(x, rect.y(), rect.right() - x, rect.height()), Qt.AlignmentFlag.AlignVCenter, title)
+    if status:
+        text, col = status
+        p.setFont(_font(theme, 9, True))
+        p.setPen(col)
+        p.drawText(rect.adjusted(0, 0, -2, 0), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, text)
+
+
+def paint_knob(p: QPainter, theme: FxTheme, c: QPointF, radius: float, value: float, accent: QColor,
+               active: bool, hover: bool):
+    """270° arc knob: dark track, value arc in the accent colour, pointer."""
+    start, span = 225.0, -270.0
+    ring = QRectF(c.x() - radius, c.y() - radius, 2 * radius, 2 * radius)
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.setPen(QPen(QColor(255, 255, 255, 30), 3, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+    p.drawArc(ring, int(start * 16), int(span * 16))
+    col = QColor(accent) if active else QColor(theme.dim)
+    if not active:
+        col.setAlpha(150)
+    if value > 0.005:
+        p.setPen(QPen(col, 3, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.drawArc(ring, int(start * 16), int(span * value * 16))
+    inner = radius - 5
+    p.setBrush(QColor(38, 38, 52) if not hover else QColor(54, 54, 72))
+    p.setPen(QPen(QColor(0, 0, 0, 160), 1))
+    p.drawEllipse(c, inner, inner)
+    a = math.radians(start + span * value)
+    tip = QPointF(c.x() + math.cos(a) * (inner - 2), c.y() - math.sin(a) * (inner - 2))
+    mid = QPointF(c.x() + math.cos(a) * inner * 0.35, c.y() - math.sin(a) * inner * 0.35)
+    p.setPen(QPen(theme.text, 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+    p.drawLine(mid, tip)
+
+
+class FxUnit(QWidget):
+    """One effect slot of a deck: selector, power pad, knobs. Keeps the old column API
+    (effect, deck, _toggle, _bind, set_effect, tick) used by shortcuts and settings."""
+
+    changed = Signal()
+
+    def __init__(self, deck, chan: int, effect: str, theme: FxTheme, lang, siblings: list, parent=None):
+        super().__init__(parent)
+        self.deck, self.chan, self.effect = deck, chan, effect
+        self.theme, self.lang, self.siblings = theme, lang, siblings
+        self.accent = QColor(DECK_COLORS.get(chan, "#4D8DFF"))
+        self.active = False
+        self._hover = None
+        self._drag = None          # (param index, start y, start value)
+        self.setMouseTracking(True)
+        self.setMinimumSize(92, 150)
+
+    @property
+    def edef(self):
+        return EFFECTS[self.effect]
+
+    def _lang(self):
+        return getattr(self.lang, "lang_name", "Español")
+
+    # ---------- geometry ----------
+    def sel_rect(self) -> QRect:
+        return QRect(5, 5, self.width() - 10, 20)
+
+    def knob_area(self) -> QRect:
+        h = 66
+        return QRect(4, self.height() - h - 4, self.width() - 8, h)
+
+    def pad_rect(self) -> QRect:
+        top = self.sel_rect().bottom() + 6
+        return QRect(8, top, self.width() - 16, self.knob_area().top() - top - 4)
+
+    def knob_geoms(self) -> list[tuple[QPointF, float, QRect]]:
+        """Per parameter: centre, radius, hit rect."""
+        n = len(self.edef.params)
+        area = self.knob_area()
+        cell = area.width() / max(1, n)
+        radius = max(11.0, min(17.0, cell / 2 - 6))
+        out = []
+        for i in range(n):
+            cx = area.x() + cell * (i + 0.5)
+            cy = area.y() + 12 + radius
+            out.append((QPointF(cx, cy), radius, QRect(int(area.x() + cell * i), area.y(), int(cell), area.height())))
+        return out
+
+    def _hit(self, pos) -> tuple | None:
+        x, y = int(pos.x()), int(pos.y())
+        if self.sel_rect().contains(x, y):
+            return ("sel", None)
+        if self.pad_rect().contains(x, y):
+            return ("pad", None)
+        for i, (_, _, rect) in enumerate(self.knob_geoms()):
+            if rect.contains(x, y):
+                return ("knob", i)
+        return None
+
+    # ---------- state ----------
+    def is_on(self) -> bool:
+        return bool(getattr(self.deck, f"fx_{self.effect}", False))
+
+    def value(self, i: int) -> float:
+        return float(getattr(self.deck, self.edef.params[i].attr))
+
+    def set_value(self, i: int, v: float):
+        setattr(self.deck, self.edef.params[i].attr, max(0.0, min(1.0, v)))
+        self.update()
+
+    def _bind(self):
+        self.setToolTip(tr(self.edef.help, self._lang()) if self.edef.help else "")
+        self.update()
+
+    def set_effect(self, effect: str):
+        if effect == self.effect or effect not in EFFECTS:
+            return
+        if self.is_on():
+            self.deck.set_effect(self.effect, False)
+        self.effect = effect
+        self._bind()
+        self.tick()
+        self.changed.emit()
+
+    def _toggle(self):
+        self.deck.set_effect(self.effect, not self.is_on())
+        self.tick()
+
+    def tick(self):
+        on = self.is_on()
+        if on or on != self.active:   # animate while on
+            self.active = on
+            self.update()
+
+    # ---------- interaction ----------
+    def _choose_effect(self):
+        lang = self._lang()
+        used = {s.effect for s in self.siblings if s is not self}
+        menu = QMenu(self)
+        for cat, names in CATEGORIES.items():
+            items = [e for e in EFFECTS.values() if e.category == cat]
+            if not items:
+                continue
+            menu.addSection(tr(names, lang))
+            for e in items:
+                a = menu.addAction(e.name if e.key not in used else f"{e.name}  ({tr(UI_TEXT['used'], lang)})")
+                a.setCheckable(True)
+                a.setChecked(e.key == self.effect)
+                a.setEnabled(e.key not in used)
+                a.setData(e.key)
+                if e.help:
+                    a.setToolTip(tr(e.help, lang))
+        menu.setToolTipsVisible(True)
+        act = menu.exec(self.mapToGlobal(self.sel_rect().bottomLeft()))
+        if act is not None:
+            self.set_effect(act.data())
+
+    def mousePressEvent(self, e):
+        if e.button() != Qt.MouseButton.LeftButton:
+            return
+        hit = self._hit(e.position())
+        if not hit:
+            return
+        if hit[0] == "sel":
+            self._choose_effect()
+        elif hit[0] == "pad":
+            self._toggle()
+        else:
+            self._drag = (hit[1], e.position().y(), self.value(hit[1]))
+
+    def mouseMoveEvent(self, e):
+        if self._drag is not None:
+            i, y0, v0 = self._drag
+            scale = 600.0 if e.modifiers() & Qt.KeyboardModifier.ShiftModifier else 150.0
+            self.set_value(i, v0 + (y0 - e.position().y()) / scale)
+            self._show_value_tip(i)
+            return
+        hit = self._hit(e.position())
+        if hit != self._hover:
+            self._hover = hit
+            self.setCursor(Qt.CursorShape.PointingHandCursor if hit and hit[0] != "knob"
+                           else Qt.CursorShape.SizeVerCursor if hit else Qt.CursorShape.ArrowCursor)
+            if hit and hit[0] == "knob":
+                self.setToolTip(tr(UI_TEXT["knob_tip"], self._lang()))
+            elif hit and hit[0] == "pad":
+                self.setToolTip(tr(UI_TEXT["pad_tip"], self._lang()))
+            elif hit and hit[0] == "sel":
+                self.setToolTip(tr(UI_TEXT["choose"], self._lang()))
+            else:
+                self._bind()
+            self.update()
+
+    def _show_value_tip(self, i: int):
+        prm = self.edef.params[i]
+        c, r, _ = self.knob_geoms()[i]
+        QToolTip.showText(self.mapToGlobal(QPointF(c.x(), c.y() - r - 18).toPoint()),
+                          f"{tr(prm.label, self._lang())}: {prm.fmt(self.value(i))}", self)
+
+    def mouseReleaseEvent(self, e):
+        self._drag = None
+
+    def leaveEvent(self, e):
+        self._hover = None
+        self.update()
+
+    def mouseDoubleClickEvent(self, e):
+        hit = self._hit(e.position())
+        if hit and hit[0] == "knob":
+            self.set_value(hit[1], self.edef.params[hit[1]].default)
+        elif hit and hit[0] == "pad":
+            self._toggle()
+
+    def wheelEvent(self, e):
+        hit = self._hit(e.position())
+        if hit and hit[0] == "knob":
+            step = 0.01 if e.modifiers() & Qt.KeyboardModifier.ShiftModifier else 0.04
+            self.set_value(hit[1], self.value(hit[1]) + step * (e.angleDelta().y() / 120.0))
+            self._show_value_tip(hit[1])
+            e.accept()
+        else:
+            e.ignore()
+
+    # ---------- painting ----------
+    def paintEvent(self, event):
+        th, lang = self.theme, self._lang()
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        on = self.is_on()
+        border = QColor(self.accent) if on else None
+        paint_card(p, th, QRectF(self.rect()), border)
+
+        # selector
+        sr = self.sel_rect()
+        hov = self._hover and self._hover[0] == "sel"
+        p.setBrush(th.inset)
+        p.setPen(QPen(th.over if hov else QColor(255, 255, 255, 25), 1))
+        p.drawRoundedRect(QRectF(sr).adjusted(0.5, 0.5, -0.5, -0.5), 4, 4)
+        p.setFont(_font(th, 11, True))
+        p.setPen(th.text)
+        p.drawText(sr.adjusted(7, 0, -16, 0), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                   p.fontMetrics().elidedText(self.edef.name, Qt.TextElideMode.ElideRight, sr.width() - 23))
+        cx, cy = sr.right() - 9, sr.center().y() + 1
+        p.setBrush(th.over if hov else th.dim)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.drawPolygon(QPolygonF([QPointF(cx - 3.5, cy - 2), QPointF(cx + 3.5, cy - 2), QPointF(cx, cy + 2.5)]))
+
+        # power pad
+        pr = QRectF(self.pad_rect())
+        hov = self._hover and self._hover[0] == "pad"
+        if on:
+            pulse = 0.75 + 0.25 * math.sin(time.monotonic() * 2 * math.pi * 1.2)
+            glow = QColor(self.accent)
+            glow.setAlpha(int(70 * pulse))
+            p.setBrush(glow)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.drawRoundedRect(pr.adjusted(-2, -2, 2, 2), 8, 8)
+            p.setBrush(self.accent)
+            p.drawRoundedRect(pr, 6, 6)
+            icon_col = QColor(12, 12, 18)
+        else:
+            p.setBrush(th.inset)
+            p.setPen(QPen(th.over if hov else QColor(self.accent.red(), self.accent.green(), self.accent.blue(), 110), 1))
+            p.drawRoundedRect(pr.adjusted(0.5, 0.5, -0.5, -0.5), 6, 6)
+            icon_col = QColor(th.dim)
+        # power symbol + state
+        size = max(8.0, min(pr.width(), pr.height()) * 0.24)
+        c = QPointF(pr.center().x(), pr.center().y() - 6)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(QPen(icon_col, 2.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.drawArc(QRectF(c.x() - size, c.y() - size, 2 * size, 2 * size), 120 * 16, 300 * 16)
+        p.drawLine(QPointF(c.x(), c.y() - size - 2), QPointF(c.x(), c.y() - 1))
+        p.setFont(_font(th, 10, True))
+        p.setPen(icon_col)
+        p.drawText(QRectF(pr.x(), c.y() + size + 2, pr.width(), 14), Qt.AlignmentFlag.AlignCenter,
+                   tr(UI_TEXT["on" if on else "off"], lang))
+
+        # knobs
+        for i, (kc, radius, _) in enumerate(self.knob_geoms()):
+            prm = self.edef.params[i]
+            khov = self._hover == ("knob", i) or (self._drag is not None and self._drag[0] == i)
+            p.setFont(_font(th, 9, True))
+            p.setPen(th.dim)
+            p.drawText(QRectF(kc.x() - 30, kc.y() - radius - 13, 60, 11), Qt.AlignmentFlag.AlignCenter,
+                       tr(prm.label, lang))
+            paint_knob(p, th, kc, radius, self.value(i), self.accent, on, khov)
+            p.setFont(_font(th, 9))
+            p.setPen(th.text)
+            p.drawText(QRectF(kc.x() - 30, kc.y() + radius + 1, 60, 12), Qt.AlignmentFlag.AlignCenter,
+                       prm.fmt(self.value(i)))
+        p.end()
+
+
+class FxRack(QWidget):
+    """Deck header + its effect units side by side."""
+
+    HEADER_H = 18
+
+    def __init__(self, engine, chan: int, slots, theme: FxTheme, lang, parent=None):
+        super().__init__(parent)
+        self.chan, self.theme, self.lang = chan, theme, lang
+        self.units: list[FxUnit] = []
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(0, self.HEADER_H + 2, 0, 0)
+        lay.setSpacing(4)
+        for eff in slots:
+            u = FxUnit(engine.decks[chan], chan, eff, theme, lang, self.units)
+            u._bind()
+            self.units.append(u)
+            lay.addWidget(u, 1)
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        paint_header(p, self.theme, QRect(0, 0, self.width(), self.HEADER_H), "A" if self.chan == 1 else "B",
+                     tr(UI_TEXT["effects"], getattr(self.lang, "lang_name", "Español")),
+                     QColor(DECK_COLORS[self.chan]))
+        p.end()
+
+
+class StemPadWidget(QWidget):
+    """Stem mutes for both decks: per deck a header (A/B + EQ / IA / % status) and a 2 x 2
+    grid VOZ BAT / BAJ RES. Click toggles a part, right-click solos it, double-click on
+    the A/B header turns all parts back on."""
+
+    PAD_W = 88
+    HEADER_H = 18
+
+    def __init__(self, engine, theme: FxTheme | None = None, parent=None):
+        super().__init__(parent)
+        self.engine = engine
+        self.theme = theme or FxTheme()
+        self.labels = {k: lbl for k, lbl, _ in STEM_PAD}
+        self.status_text = {"eq": "EQ", "ai": "IA"}
+        self._state = None
+        self._hover = None
+        self.setFixedWidth(self.PAD_W)
+        self.setMouseTracking(True)
+
+    def set_labels(self, labels: dict, tooltip: str = ""):
+        self.labels.update(labels)
+        if tooltip:
+            self.setToolTip(tooltip)
+        self.update()
+
+    # ---------- geometry ----------
+    def card_rect(self) -> QRect:
+        return QRect(0, self.HEADER_H + 2, self.width(), self.height() - self.HEADER_H - 2)
+
+    def deck_rects(self) -> dict[int, tuple]:
+        """chan -> (header rect, {stem key: button rect})."""
+        card = self.card_rect()
+        m = 6
+        inner_w = card.width() - 2 * m
+        block_h = (card.height() - 2 * m) // 2
+        out = {}
+        for i, chan in enumerate((1, 2)):
+            y = card.y() + m + i * block_h
+            head = QRect(card.x() + m, y, inner_w, 16)
+            bw = (inner_w - 4) // 2
+            bh = max(14, min(30, (block_h - 20 - 8) // 2))
+            btns = {}
+            for j, (key, _, _) in enumerate(STEM_PAD):
+                btns[key] = QRect(card.x() + m + (j % 2) * (bw + 4), y + 20 + (j // 2) * (bh + 4), bw, bh)
+            out[chan] = (head, btns)
+        return out
+
+    def hit(self, x: int, y: int):
+        for chan, (head, btns) in self.deck_rects().items():
+            if head.contains(x, y):
+                return chan, None
+            for key, rect in btns.items():
+                if rect.contains(x, y):
+                    return chan, key
+        return None
+
+    # ---------- interaction ----------
+    def mousePressEvent(self, event):
+        h = self.hit(int(event.position().x()), int(event.position().y()))
+        if not h or h[1] is None:
+            return
+        chan, key = h
+        d = self.engine.decks[chan]
+        if event.button() == Qt.MouseButton.RightButton:
+            for k in d.stem_on:
+                d.set_stem(k, k == key)
+        elif event.button() == Qt.MouseButton.LeftButton:
+            d.toggle_stem(key)
+        self.tick()
+
+    def mouseDoubleClickEvent(self, event):
+        h = self.hit(int(event.position().x()), int(event.position().y()))
+        if h and h[1] is None:
+            d = self.engine.decks[h[0]]
+            for k in d.stem_on:
+                d.set_stem(k, True)
+            self.tick()
+        elif h:
+            self.mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        h = self.hit(int(event.position().x()), int(event.position().y()))
+        if h != self._hover:
+            self._hover = h
+            self.setCursor(Qt.CursorShape.PointingHandCursor if h else Qt.CursorShape.ArrowCursor)
+            self.update()
+
+    def leaveEvent(self, e):
+        self._hover = None
+        self.update()
+
+    def tick(self):
+        state = tuple((d.stems is not None, d.stem_source, round(d.stem_progress, 2), tuple(d.stem_on.values()))
+                      for d in (self.engine.decks[1], self.engine.decks[2]))
+        if state != self._state:
+            self._state = state
+            self.update()
+
+    def _status(self, d):
+        if d.samples is None:
+            return None
+        if d.stem_progress >= 0:
+            return f"IA {int(d.stem_progress * 100)}%", QColor("#FFD400")
+        if d.stem_source:
+            return (self.status_text.get(d.stem_source, ""),
+                    QColor("#38D39F") if d.stem_source == "ai" else QColor(self.theme.dim))
+        return "…", QColor(self.theme.dim)
+
+    # ---------- painting ----------
+    def paintEvent(self, event):
+        th = self.theme
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        paint_header(p, th, QRect(0, 0, self.width(), self.HEADER_H), "", "STEMS", th.dim)
+        paint_card(p, th, QRectF(self.card_rect()))
+        for chan, (head, btns) in self.deck_rects().items():
+            d = self.engine.decks[chan]
+            col = QColor(DECK_COLORS[chan])
+            p.setFont(_font(th, 12, True))
+            p.setPen(col)
+            p.drawText(head, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, "A" if chan == 1 else "B")
+            st = self._status(d)
+            if st:
+                p.setFont(_font(th, 9, True))
+                p.setPen(st[1])
+                p.drawText(head, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, st[0])
+            p.setFont(_font(th, 10, True))
+            ready = d.stems is not None
+            for key, rect in btns.items():
+                colour = QColor(next(c for k, _, c in STEM_PAD if k == key))
+                rf = QRectF(rect).adjusted(0.5, 0.5, -0.5, -0.5)
+                hov = self._hover == (chan, key)
+                if d.stem_on[key]:
+                    bg = QColor(colour)
+                    bg.setAlpha(235 if ready else 90)
+                    p.setBrush(bg)
+                    p.setPen(QPen(th.over, 1) if hov else Qt.PenStyle.NoPen)
+                    p.drawRoundedRect(rf, 5, 5)
+                    p.setPen(QColor(10, 10, 14))
+                else:
+                    p.setBrush(th.inset)
+                    p.setPen(QPen(th.over if hov else colour, 1))
+                    p.drawRoundedRect(rf, 5, 5)
+                    p.setPen(QColor(colour.red(), colour.green(), colour.blue(), 210))
+                p.drawText(rect, Qt.AlignmentFlag.AlignCenter, self.labels.get(key, key[:3].upper()))
+        p.end()
