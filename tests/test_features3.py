@@ -214,3 +214,25 @@ dlg.table.selectRow(0); dlg._load(2); pump(0.5)
 ok(d2.path in SONGS and len(rs.requests) == 1, "load a request on deck B; it leaves the list")
 dlg.done(0)
 rs.stop(); ok(not rs.running, "page stopped")
+
+# ---------- faster start: demo songs analysed in the background ----------
+from audio_engine import Deck as _Deck
+r1 = _Deck.analyse(SONGS[0])
+dd = _Deck(1); dd.load(SONGS[0])
+ok(abs(r1["bpm"] - dd.bpm) < 1e-9 and r1["key"] == dd.key and len(r1["wave"]) == len(dd.wave),
+   "parallel analysis gives the same BPM, key and waveform")
+for d_ in (d1, d2):
+    with d_.lock:
+        d_.samples = None; d_.path = ""
+win.preload_async(SONGS)
+ok(pump(30, lambda: d1.samples is not None and d2.samples is not None) and d1.path == SONGS[0] and d2.path == SONGS[1],
+   "start-up songs arrive in the background (window usable meanwhile)")
+with d1.lock:
+    d1.samples = None; d1.path = ""
+win.preload_async([SONGS[0]])
+win.load_track_to_deck(SONGS[1], 1)
+pump(3)
+ok(d1.path == SONGS[1], "a song the user loads meanwhile is not replaced by the preload")
+import panels as _p2
+t_ = time.perf_counter(); _p2.UISpriteSheet(os.path.join(ASSETS, "UI", "bmp_198.png")); dt_ = time.perf_counter() - t_
+ok(dt_ < 0.1, f"button sprites prepared in {dt_ * 1000:.0f} ms (was ~230 ms)")

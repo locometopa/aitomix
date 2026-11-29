@@ -298,15 +298,18 @@ class UISpriteSheet:
     """Loads original AtomixMP3 RT_BITMAP #198 with chroma-key transparency."""
 
     def __init__(self, png_path: str):
+        import numpy as np
         img = QImage(png_path).convertToFormat(QImage.Format.Format_ARGB32)
         w, h = img.width(), img.height()
         cr, cg, cb = CHROMA_RGB
-        for y in range(h):
-            for x in range(w):
-                c = img.pixelColor(x, y)
-                if abs(c.red() - cr) <= 3 and abs(c.green() - cg) <= 3 and abs(c.blue() - cb) <= 3:
-                    img.setPixelColor(x, y, QColor(0, 0, 0, 0))
-        self.pixmap = QPixmap.fromImage(img)
+        # chroma key, vectorised (BGRA in memory): matching pixels become fully transparent
+        buf = np.frombuffer(img.constBits(), dtype=np.uint8, count=img.sizeInBytes()).reshape(h, img.bytesPerLine())
+        px = buf[:, :w * 4].reshape(h, w, 4).copy()
+        key = ((np.abs(px[..., 2].astype(int) - cr) <= 3) & (np.abs(px[..., 1].astype(int) - cg) <= 3)
+               & (np.abs(px[..., 0].astype(int) - cb) <= 3))
+        px[key] = 0
+        out = QImage(px.tobytes(), w, h, w * 4, QImage.Format.Format_ARGB32).copy()
+        self.pixmap = QPixmap.fromImage(out)
 
     def crop(self, x: int, y: int, w: int, h: int) -> QPixmap:
         return self.pixmap.copy(x, y, w, h)

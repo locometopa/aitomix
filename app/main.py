@@ -173,14 +173,17 @@ class AtomixMP3Window(QWidget):
         self._apply_stem_options()
         self.panels.options_changed.connect(self._apply_stem_options)
 
-        # Preload the 2 bundled AtomixMP3 demo tracks so the user can test immediately!
+        # Preload the 2 bundled AtomixMP3 demo tracks so the user can test immediately.
+        # In the real app they are analysed in the background, so the window shows at once;
+        # the self-test and the test suites (offscreen) keep the old synchronous load.
         songs_dir = os.path.join(assets_dir, "Sample Songs")
         if os.path.isdir(songs_dir):
-            mp3s = sorted(os.path.join(songs_dir, f) for f in os.listdir(songs_dir) if f.lower().endswith(".mp3"))
-            if len(mp3s) >= 1:
-                self.load_track_to_deck(mp3s[0], 1)
-            if len(mp3s) >= 2:
-                self.load_track_to_deck(mp3s[1], 2)
+            mp3s = sorted(os.path.join(songs_dir, f) for f in os.listdir(songs_dir) if f.lower().endswith(".mp3"))[:2]
+            if os.environ.get("QT_QPA_PLATFORM") == "offscreen":
+                for chan, p in enumerate(mp3s, start=1):
+                    self.load_track_to_deck(p, chan)
+            else:
+                self.preload_async(mp3s)
 
         # 30 FPS UI repaint timer
         self._timer = QTimer(self)
@@ -606,6 +609,39 @@ class AtomixMP3Window(QWidget):
         st.setValue("multi_instance", self.panels.opt_multi_instance)
         st.sync()
 
+    def preload_async(self, paths: list[str]):
+        """Analyses songs in background threads and puts them on decks 1, 2... when ready
+        (unless the user loaded something there meanwhile)."""
+        from PySide6.QtCore import QObject, Signal
+
+        class _Bridge(QObject):
+            ready = Signal(int, object)
+        self._preload_bridge = br = _Bridge(self)
+        self._preload_pending = {}
+
+        def install(chan, a):
+            d = self.engine.decks[chan]
+            if self._preload_pending.pop(chan, None) is None or d.samples is not None:
+                return                                   # the user got there first
+            d.install(a, auto_gain_enabled=self.engine.auto_gain)
+            self.trackdb.apply(d)
+            if self.panels.bpm.is_manual(a["path"]):
+                d.bpm = self.panels.bpm.get(a["path"]) or d.bpm
+            else:
+                self.panels.bpm.set(a["path"], d.bpm)
+            self.stems.track_loaded(chan)
+            self.update()
+        br.ready.connect(install)
+        for chan, p in enumerate(paths, start=1):
+            self._preload_pending[chan] = p
+
+            def run(c=chan, path=p):
+                try:
+                    br.ready.emit(c, AudioEngine.deck_analyse(path))
+                except Exception:
+                    self._preload_pending.pop(c, None)
+            threading.Thread(target=run, name=f"preload-{chan}", daemon=True).start()
+
     def load_track_to_deck(self, path: str, chan: int, force: bool = False):
         if chan == 0:
             # Choose paused deck first, else active deck
@@ -634,6 +670,7 @@ class AtomixMP3Window(QWidget):
             self.update()
             return
         self.yt_loader.cancel(chan)      # the newest request for this deck wins
+        getattr(self, "_preload_pending", {}).pop(chan, None)   # a user load beats the start-up preload
         self.trackdb.remember(d)         # the song leaving the deck keeps its cues
         try:
             d.load(path, auto_gain_enabled=self.engine.auto_gain)

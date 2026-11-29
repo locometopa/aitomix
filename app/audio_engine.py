@@ -690,15 +690,37 @@ class Deck:
         out += (g[:, 3:4] - go) * s[2, idx].astype(np.float32)
         return out
 
-    def load(self, path: str, auto_gain_enabled: bool = True):
+    @staticmethod
+    def analyse(path: str) -> dict:
+        """Everything a deck needs from a song (CPU work, no deck state): decode, then BPM,
+        waveform and key in parallel (numpy/scipy release the GIL, so the cores are used).
+        Safe to call from any thread."""
+        from concurrent.futures import ThreadPoolExecutor
         samples, meta = decode_audio_file(path)
-        bpm, first_beat, ag, env = analyze_track(samples)
-        wave = compute_wave_bands(samples)
-        try:
-            from keydetect import detect_key
-            key, key_name = detect_key(samples)
-        except Exception:
-            key, key_name = "", ""
+
+        def key_of(x):
+            try:
+                from keydetect import detect_key
+                return detect_key(x)
+            except Exception:
+                return "", ""
+        with ThreadPoolExecutor(3) as ex:
+            f_an = ex.submit(analyze_track, samples)
+            f_wave = ex.submit(compute_wave_bands, samples)
+            f_key = ex.submit(key_of, samples)
+            bpm, first_beat, ag, env = f_an.result()
+            wave, (key, key_name) = f_wave.result(), f_key.result()
+        return {"path": path, "samples": samples, "meta": meta, "bpm": bpm, "first_beat": first_beat,
+                "auto_gain": ag, "env": env, "wave": wave, "key": key, "key_name": key_name}
+
+    def load(self, path: str, auto_gain_enabled: bool = True):
+        self.install(self.analyse(path), auto_gain_enabled)
+
+    def install(self, a: dict, auto_gain_enabled: bool = True):
+        """Puts an analysed song on the deck (fast; GUI thread)."""
+        samples, meta, path = a["samples"], a["meta"], a["path"]
+        bpm, first_beat, ag, env, wave = a["bpm"], a["first_beat"], a["auto_gain"], a["env"], a["wave"]
+        key, key_name = a["key"], a["key_name"]
         with self.lock:
             self.samples = samples
             self.rhythm_env = env
@@ -1487,6 +1509,10 @@ class AudioEngine(QObject):
                 d.pos = float(np.clip(d.pos + diff * beat_samples, 0.0, len(d.samples) - 1))
             if starting:
                 d.playing = True
+
+    @staticmethod
+    def deck_analyse(path: str) -> dict:
+        return Deck.analyse(path)
 
     def trigger_automix(self):
         """Smoothly crossfades to the opposite deck and starts it if paused."""
