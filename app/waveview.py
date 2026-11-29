@@ -112,8 +112,12 @@ class WaveformView:
         bands = DECK_BANDS.get(chan, DECK_BANDS[1])
         if shape == "outline":                # only the edge of the waveform + a faint fill
             hh = np.maximum.reduce(heights)
+            hh = np.convolve(np.pad(hh, 2, mode="edge"), np.ones(5) / 5.0, mode="valid")   # smooth the line
+            prev = np.concatenate([hh[:1], hh[:-1]])
+            lo = np.minimum(hh, prev)[None, :] - 0.8      # join each column to the previous one:
+            hi = np.maximum(hh, prev)[None, :] + 0.8      # a continuous line, not loose dots
             r_, g_, b_ = bands[1]
-            edge = np.abs(dist - hh[None, :]) <= 1.0
+            edge = (dist >= lo) & (dist <= hi)
             inside = dist < hh[None, :]
             for c, v in ((0, b_), (1, g_), (2, r_)):
                 img[..., c] = np.where(edge, int(v * WAVE_GAIN * 1.2) if v * 1.2 < 255 else 255,

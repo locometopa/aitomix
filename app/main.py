@@ -377,6 +377,11 @@ class AtomixMP3Window(QWidget):
         if self.stems.use_gpu != use_gpu:
             self.stems.use_gpu = use_gpu
             self.stems._sep = None  # recreated with the new provider on the next separation
+        stems_eq = self.panels.opt_eq_mode == "stems"
+        for d in self.engine.decks.values():
+            if d.eq_stems != stems_eq:
+                d.eq_stems = stems_eq
+                d._eq_dirty = True
         self.wave_view.size = self.panels.opt_wave_size
         self.wave_view.shape = self.panels.opt_wave_shape
         names = {"vocals": "StemVocals", "drums": "StemDrums", "bass": "StemBass", "other": "StemOther"}
@@ -424,8 +429,11 @@ class AtomixMP3Window(QWidget):
             pass
         try:
             self.shortcuts.from_json(st.value("shortcuts", "", str))
-            if st.value("shortcuts_rev", 0, int) < 2:
+            rev = st.value("shortcuts_rev", 0, int)
+            if rev < 2:
                 self.shortcuts.migrate_arrows()   # Left/Right: crossfader -> fine adjustment
+            elif rev < 3:
+                self.shortcuts.migrate_nudge_direction()
         except (ValueError, TypeError, KeyError):
             pass
         # Sound cards are stored by name (PortAudio indices change between sessions)
@@ -461,7 +469,7 @@ class AtomixMP3Window(QWidget):
         st.setValue("skin", self._rel_asset(self.skin_path))
         st.setValue("options", json.dumps(self.panels.get_settings()))
         st.setValue("shortcuts", self.shortcuts.to_json())
-        st.setValue("shortcuts_rev", 2)
+        st.setValue("shortcuts_rev", 3)
         labels = dict(list_output_devices())
         st.setValue("device", labels.get(e.output_device, ""))
         st.setValue("cue_device", labels.get(e.cue_device, ""))

@@ -16,8 +16,8 @@ from PySide6.QtWidgets import QHBoxLayout, QMenu, QToolTip, QWidget
 from effects import CATEGORIES, EFFECTS, _t, tr
 
 DECK_COLORS = {1: "#4D8DFF", 2: "#FF9F1C"}
-STEM_PAD = [("vocals", "VOZ", "#38D39F"), ("drums", "BAT", "#FF9F1C"),
-            ("bass", "BAJ", "#4D8DFF"), ("other", "RES", "#C77DFF")]
+STEM_PAD = [("vocals", "VOZ", "#38D39F"), ("drums", "BATERÍA", "#FF9F1C"),
+            ("bass", "BAJO", "#4D8DFF"), ("other", "MELODÍA", "#C77DFF")]
 
 UI_TEXT = {
     "effects": _t("EFECTOS", "EFFECTS", "EFFETS", "EFFEKTE"),
@@ -495,8 +495,14 @@ class FxUnit(QWidget):
         p.drawText(self.status_rect(), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, st)
         d = self.deck
         ready = d.stems is not None
-        p.setFont(_font(th, 11, True))
         for key, rect in self.stem_rects().items():
+            text = th.stem_labels.get(key, key[:3].upper())
+            px = 11
+            while px > 7:                     # shrink long names (BATERÍA, MELODÍA) to fit the button
+                p.setFont(_font(th, px, True))
+                if p.fontMetrics().horizontalAdvance(text) <= rect.width() - 6:
+                    break
+                px -= 1
             colour = QColor(next(c for k, _, c in STEM_PAD if k == key))
             rf = QRectF(rect).adjusted(0.5, 0.5, -0.5, -0.5)
             hov = self._hover == ("stem", key)
@@ -512,7 +518,7 @@ class FxUnit(QWidget):
                 p.setPen(QPen(th.over if hov else colour, 1))
                 p.drawRoundedRect(rf, 6, 6)
                 p.setPen(QColor(colour.red(), colour.green(), colour.blue(), 210))
-            p.drawText(rect, Qt.AlignmentFlag.AlignCenter, th.stem_labels.get(key, key[:3].upper()))
+            p.drawText(rect, Qt.AlignmentFlag.AlignCenter, text)
 
 
 class FxRack(QWidget):

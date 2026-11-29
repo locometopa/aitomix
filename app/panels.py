@@ -572,10 +572,16 @@ _EXTRA_STRINGS = {
     "StemsGpu": {"Español": "Activo", "English": "On", "Français": "Actif", "German": "Aktiv"},
     "StemsCpu": {"Español": "Solo CPU", "English": "CPU only", "Français": "CPU seul", "German": "Nur CPU"},
     "StemsOff": {"Español": "Inactivo", "English": "Off", "Français": "Inactif", "German": "Aus"},
-    "StemVocals": {"Español": "VOZ", "English": "VOC", "Français": "VOIX", "German": "VOX"},
-    "StemDrums": {"Español": "BAT", "English": "DRM", "Français": "BAT", "German": "DRM"},
-    "StemBass": {"Español": "BAJ", "English": "BAS", "Français": "BAS", "German": "BASS"},
-    "StemOther": {"Español": "RES", "English": "OTH", "Français": "AUT", "German": "REST"},
+    "StemVocals": {"Español": "VOZ", "English": "VOCALS", "Français": "VOIX", "German": "GESANG"},
+    "StemDrums": {"Español": "BATERÍA", "English": "DRUMS", "Français": "BATTERIE", "German": "DRUMS"},
+    "StemBass": {"Español": "BAJO", "English": "BASS", "Français": "BASSE", "German": "BASS"},
+    "StemOther": {"Español": "MELODÍA", "English": "MELODY", "Français": "MÉLODIE", "German": "MELODIE"},
+    "OptEqMode": {"Español": "Modo EQ", "English": "EQ mode", "Français": "Mode EQ", "German": "EQ-Modus"},
+    "EqModeNormal": {"Español": "Frecuencias", "English": "Frequencies", "Français": "Fréquences", "German": "Frequenzen"},
+    "EqModeStems": {"Español": "Stems (graves=bat.+bajo, medios=melodía, agudos=voz)",
+                    "English": "Stems (low=drums+bass, mid=melody, high=vocals)",
+                    "Français": "Stems (graves=batt.+basse, médiums=mélodie, aigus=voix)",
+                    "German": "Stems (Bass=Drums+Bass, Mitten=Melodie, Höhen=Gesang)"},
     "OptWaveSize": {"Español": "Tamaño de la onda", "English": "Waveform size", "Français": "Taille de l'onde",
                     "German": "Wellenform-Größe"},
     "OptWaveShape": {"Español": "Forma de la onda", "English": "Waveform shape", "Français": "Forme de l'onde",
@@ -1506,6 +1512,7 @@ class AtomixBrowserPanels(QStackedWidget):
         self.opt_ai_stems = "gpu"        # gpu (DirectML, CPU fallback) / cpu / off
         self.opt_youtube = False         # YouTube as a source in Buscar (off by default)
         self.opt_wave_size = "large"     # small / medium / large
+        self.opt_eq_mode = "normal"      # normal (frequencies) / stems (knobs = song parts)
         self.opt_wave_shape = "filled"   # filled / bars / outline / halves
         self.ai_device = lambda: ""      # set by the main window: GPU name / "CPU" used for AI stems
         self._search_source = "local"    # local / youtube (Buscar panel)
@@ -2429,6 +2436,8 @@ class AtomixBrowserPanels(QStackedWidget):
             ("charts", "Charts", "Charts ", onoff(lambda: self.opt_charts), self._cyc_charts, "Charts"),
             ("tooltips", "ToolTip", "Info-Burbujas ", onoff(lambda: self.opt_tooltips), self._cyc_tooltips, "ToolTip"),
             ("multi", "MultiInstance", "Multi Instancia ", onoff(lambda: self.opt_multi_instance), self._cyc_multi, "MultiInstance"),
+            ("eq_mode", None, "Modo EQ ", lambda: (None, ": " + extra_string(
+                self.lang, "EqModeStems" if self.opt_eq_mode == "stems" else "EqModeNormal")), self._cyc_eq_mode, None),
             ("youtube", None, "YouTube ", lambda: (None, ": " + extra_string(
                 self.lang, "StemsGpu" if self.opt_youtube else "StemsOff")), self._cyc_youtube, None),
         ]
@@ -2511,7 +2520,7 @@ class AtomixBrowserPanels(QStackedWidget):
         row = self._opt_rows[key]
         extra_names = {"updates": "CheckUpdates", "waveform": "OptWaveform", "ai_stems": "OptAiStems",
                        "youtube": "OptYouTube", "midi": "OptMidi", "wave_size": "OptWaveSize",
-                       "wave_shape": "OptWaveShape"}
+                       "wave_shape": "OptWaveShape", "eq_mode": "OptEqMode"}
         name = self.lang.get("Options", name_key, name_def) if name_key else (
             extra_string(self.lang, extra_names[key]) if key in extra_names else name_def)
         row.setName(name.strip())
@@ -2555,6 +2564,10 @@ class AtomixBrowserPanels(QStackedWidget):
         self.fx_theme.stem_labels.update(labels)
         for u in self.fx_cols:
             u.update()
+
+    def _cyc_eq_mode(self):
+        self.opt_eq_mode = "normal" if self.opt_eq_mode == "stems" else "stems"
+        self.options_changed.emit()
 
     def _cyc_wave_size(self):
         self._cycle("opt_wave_size", ["small", "medium", "large"])
@@ -2612,6 +2625,7 @@ class AtomixBrowserPanels(QStackedWidget):
             "opt_charts": self.opt_charts, "opt_tooltips": self.opt_tooltips,
             "opt_waveform": self.opt_waveform, "opt_ai_stems": self.opt_ai_stems, "opt_youtube": self.opt_youtube,
             "opt_wave_size": self.opt_wave_size, "opt_wave_shape": self.opt_wave_shape,
+            "opt_eq_mode": self.opt_eq_mode,
             "opt_multi_instance": self.opt_multi_instance,
             "master_tempo": e.master_tempo, "pitch_range": e.pitch_range,
             "crossfader_mode": e.crossfader_mode, "eq_enabled": e.eq_enabled,
@@ -2631,7 +2645,8 @@ class AtomixBrowserPanels(QStackedWidget):
                     "opt_mix_end": ["LastBeat", "End", "Cue1"], "opt_security": ["None", "Ask", "Always"],
                     "opt_waveform": ["modern", "classic"], "opt_ai_stems": ["gpu", "cpu", "off"],
                     "opt_wave_size": ["small", "medium", "large"],
-                    "opt_wave_shape": ["filled", "bars", "outline", "halves"]}
+                    "opt_wave_shape": ["filled", "bars", "outline", "halves"],
+                    "opt_eq_mode": ["normal", "stems"]}
         for k, allowed in str_opts.items():
             if s.get(k) in allowed:
                 setattr(self, k, s[k])

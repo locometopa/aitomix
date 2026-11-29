@@ -90,7 +90,8 @@ EFFECT_LIST = [
     ), _t("Para el plato como un vinilo", "Stops the deck like a turntable", "Arrête la platine comme un vinyle",
           "Stoppt wie ein Plattenspieler")),
     EffectDef("stems", "Stems", "stems", (), _t(
-        "Partes de la canción: clic quita/pone · clic derecho mantenido: solo esa parte",
+        "Partes de la canción (MELODÍA = el resto: teclados, guitarras, sintes...): "
+        "clic quita/pone · clic derecho mantenido: solo esa parte",
         "Song parts: click mutes/unmutes · hold right-click: that part only",
         "Parties du morceau : clic coupe/remet · clic droit maintenu : solo",
         "Songteile: Klick stumm/an · Rechtsklick halten: nur dieser Teil"), ui="stems"),

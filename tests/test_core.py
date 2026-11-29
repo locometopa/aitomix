@@ -28,22 +28,25 @@ QTest.keyClick(fw, Qt.Key.Key_Space); app.processEvents(); ok(d.playing, "Space 
 QTest.keyClick(fw, Qt.Key.Key_Tab); app.processEvents(); ok(w.active_deck==2, "Tab switches active deck")
 d2=w.engine.decks[2]
 if d2.samples is None: w.load_track_to_deck(d.path, 2); app.processEvents()
-d2.playing=False; p0=d2.pos; xf=w.engine.crossfader
+d2.playing=False; d2.pos=44100*5.0; p0=d2.pos; xf=w.engine.crossfader
 QTest.keyClick(app.focusWidget(), Qt.Key.Key_Right); app.processEvents()
-ok(abs((d2.pos-p0)/44100-0.010)<1e-3 and w.engine.crossfader==xf, f"Right arrow nudges the paused active deck 10 ms ({(d2.pos-p0)/44.1:.1f} ms), crossfader untouched")
+ok(abs((d2.pos-p0)/44100+0.010)<1e-3 and w.engine.crossfader==xf, f"Right arrow moves the paused waveform right: song 10 ms back ({(d2.pos-p0)/44.1:.1f} ms), crossfader untouched")
 QTest.keyClick(app.focusWidget(), Qt.Key.Key_Right, Qt.KeyboardModifier.ShiftModifier); app.processEvents()
 ok(w.engine.crossfader>xf, "Shift+Right moves the crossfader")
 d2.playing=True
 QTest.keyPress(app.focusWidget(), Qt.Key.Key_Left); app.processEvents(); bend=d2.pitch_bend
 QTest.keyRelease(app.focusWidget(), Qt.Key.Key_Left); app.processEvents()
-ok(bend<0 and d2.pitch_bend==0, f"Left arrow while playing: slight slow-down while held ({bend:+.2f})")
+ok(bend>0 and d2.pitch_bend==0, f"Left arrow while playing: waveform moves left = slight speed-up while held ({bend:+.2f})")
 d2.playing=False
 # saved shortcuts from before: Left/Right = crossfader are moved to the fine adjustment
 from shortcuts import ShortcutMap, Binding
 sm=ShortcutMap(); sm.set_bindings([Binding("Left","crossfader_left"),Binding("Right","crossfader_right"),Binding("Space","play_pause")])
 sm.migrate_arrows()
 acts={b.keys:b.action for b in sm.bindings}
-ok(acts.get("Left")=="nudge_back" and acts.get("Right")=="nudge_fwd" and acts.get("Shift+Left")=="crossfader_left", f"old saved arrows migrated: {acts}")
+ok(acts.get("Left")=="nudge_fwd" and acts.get("Right")=="nudge_back" and acts.get("Shift+Left")=="crossfader_left", f"old saved arrows migrated: {acts}")
+sm.set_bindings([Binding("Left","nudge_back"),Binding("Right","nudge_fwd")]); sm.migrate_nudge_direction()
+acts={b.keys:b.action for b in sm.bindings}
+ok(acts=={"Left":"nudge_fwd","Right":"nudge_back"}, "1.0.4/1.0.5 arrows swapped so the waveform follows the arrow")
 # wand: right = BPM only, left = BPM + phase + start on the beat
 e=w.engine; a,b=e.decks[1],e.decks[2]
 if a.samples is not None and b.samples is not None:

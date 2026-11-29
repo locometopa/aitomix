@@ -64,7 +64,7 @@ py -3.12 -m venv .venv-export
   Opciones → *Tamaño de la onda* (Pequeña / Mediana / Grande) y *Forma de la onda* (Relleno /
   Barras / Contorno / Mitades: A arriba y B abajo sin superponerse).
 - **Stems** (un efecto más: en la pestaña Efectos se elige *Stems* en cualquier hueco de un plato;
-  VOZ / BAT / BAJ / RES: clic quita/pone, clic derecho mantenido = solo esa parte mientras se
+  VOZ / BATERÍA / BAJO / MELODÍA (melodía = el resto: teclados, guitarras, sintes...): clic quita/pone, clic derecho mantenido = solo esa parte mientras se
   pulsa; o atajos de teclado *Stems*): al cargar una canción hay stems rápidos por EQ en un par de segundos; después
   Demucs separa los reales en segundo plano (el porcentaje sale junto al BPM) y cambian solos
   a **IA**. Quedan en caché en `%APPDATA%\AITOMIX\stems` (máx. 3 GB). Opciones → *Stems IA*:
@@ -91,8 +91,12 @@ falla, la app baja la última versión de yt-dlp de PyPI (comprobando su SHA-256
 
 - **Varita (Beatmix)**: clic izquierdo = iguala el BPM, alinea el beat y, si el plato está
   parado y el otro suena, arranca justo en el beat; clic derecho = solo iguala el BPM.
-- **Flechas ← →**: ajuste fino de la onda del plato activo (sonando: frena/acelera un 2 %
-  mientras se mantiene; parado: mueve 10 ms por pulsación). El crossfader pasa a Mayús+← →.
+- **Flechas ← →**: ajuste fino del plato activo; la onda se mueve hacia donde apunta la flecha
+  (sonando: acelera/frena un 2 % mientras se mantiene; parado: 10 ms por pulsación). El
+  crossfader pasa a Mayús+← →.
+- **Modo EQ** (Opciones): *Frecuencias* (ecualizador normal) o *Stems*: los potenciómetros manejan
+  partes de la canción (graves = batería + bajo, medios = melodía, agudos = voz); a la izquierda
+  baja hasta silenciar, al centro queda igual, a la derecha sube; el corte (clic derecho) la quita.
 
 ## Controlador MIDI (Numark Party Mix)
 

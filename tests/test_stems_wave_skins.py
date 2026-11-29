@@ -294,6 +294,27 @@ units[2].set_effect("echo")
 ok(all(d2.stem_on.values()) and not units[2].is_stems, "replacing the stems by another effect gives the whole song back")
 units[2].set_effect("stems")
 units[1].tick(); units[1].grab()
+ok(win.panels.fx_theme.stem_labels["other"] == "MELODÍA" and win.panels.fx_theme.stem_labels["drums"] == "BATERÍA",
+   "stem buttons named VOZ / BATERÍA / BAJO / MELODÍA")
+# 'Modo EQ: Stems': the EQ knobs set the volume of the parts
+P.opt_eq_mode = "stems"; win._apply_stem_options()
+ok(d1.eq_stems and d2.eq_stems, "Modo EQ: Stems reaches both decks")
+d1.bass, d1.medium, d1.high = 0.25, 0.5, 0.0
+t_ = dict(zip(STEM_KEYS, d1.stem_targets()))
+ok(abs(t_["drums"] - 0.5) < 1e-6 and abs(t_["bass"] - 0.5) < 1e-6 and t_["other"] == 1.0 and t_["vocals"] == 0.0,
+   f"bass knob halfway down = drums+bass at 50 %, treble down = no vocals ({t_})")
+d1.high = 1.0; d1.kill_medium = True
+t_ = dict(zip(STEM_KEYS, d1.stem_targets()))
+ok(abs(t_["vocals"] - 1.5) < 1e-6 and t_["other"] == 0.0, "treble up = vocals louder, MID cut = melody muted")
+if d1.stems is not None:
+    raw = d1.samples[SR:SR + 2048].copy()
+    d1.bass = d1.medium = d1.high = 0.5; d1.kill_medium = False
+    d1._stem_cur = d1.stem_targets().copy()
+    g = d1._stem_gains(2048)
+    ok(g is None, "all knobs centred: the song plays untouched (no EQ filtering either)")
+d1.bass = d1.medium = d1.high = 0.5; d1.kill_medium = False
+P.opt_eq_mode = "normal"; win._apply_stem_options()
+ok(not d1.eq_stems and all(v == 1.0 for v in d1.stem_targets()), "back to Frecuencias: knobs are EQ again")
 win.execute_action("stem_acapella", "left")
 ok([d1.stem_on[k] for k in STEM_KEYS] == [False, False, False, True], "shortcut action: acapella")
 win.execute_action("stem_instrumental", "left")

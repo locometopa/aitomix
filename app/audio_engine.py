@@ -440,6 +440,7 @@ class Deck:
         self.medium = 0.5
         self.high = 0.5
         self.kill_bass = False
+        self.eq_stems = False           # 'Modo EQ: Stems': the EQ knobs set the volume of the parts
         self.kill_medium = False
         self.kill_high = False
         self._eq_dirty = True
@@ -511,7 +512,17 @@ class Deck:
 
     # ---------- Stems ----------
     def stem_targets(self) -> np.ndarray:
-        return np.array([1.0 if self.stem_on[k] else 0.0 for k in STEM_KEYS], dtype=np.float32)
+        on = np.array([1.0 if self.stem_on[k] else 0.0 for k in STEM_KEYS], dtype=np.float32)
+        if self.eq_stems:
+            # 'Modo EQ: Stems': BASS knob = drums + bass, MID = melody (other), TREBLE = vocals.
+            # Left of centre fades the part out, centre = as is, right = up to +3.5 dB; kill = mute.
+            def g(v, killed):
+                if killed:
+                    return 0.0
+                return v * 2.0 if v < 0.5 else 1.0 + (v - 0.5)
+            low, mid, high = g(self.bass, self.kill_bass), g(self.medium, self.kill_medium), g(self.high, self.kill_high)
+            on *= np.array([low, low, mid, high], dtype=np.float32)    # drums, bass, other, vocals
+        return on
 
     def set_stem(self, key: str, on: bool):
         self.stem_on[key] = bool(on)
@@ -878,8 +889,8 @@ class Deck:
             if self.fx_overloop and self._overloop_buf is not None and len(self._overloop_buf) > 0:
                 out = self._fx_overloop(out, frames, rate)
 
-            # 3-band EQ
-            if eq_enabled:
+            # 3-band EQ (in 'Modo EQ: Stems' the knobs act on the stems instead, see stem_targets)
+            if eq_enabled and not self.eq_stems:
                 if self._eq_dirty:
                     self._update_eq_coeffs()
                 for ch in range(2):

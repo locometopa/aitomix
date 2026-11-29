@@ -44,8 +44,8 @@ _ACTIONS = [
     ("seek_forward", "Play", "Avanzar 1 beat", "Forward 1 beat", True, False),
     ("magic", "Pitch", "Beatmix ! (sincronizar y arrancar en el beat)", "Beatmix ! (sync and start on the beat)", True, False),
     ("magic_bpm", "Pitch", "Igualar BPM", "Match BPM", True, False),
-    ("nudge_back", "Pitch", "Ajuste fino atrás (onda)", "Nudge back (waveform)", True, True),
-    ("nudge_fwd", "Pitch", "Ajuste fino adelante (onda)", "Nudge forward (waveform)", True, True),
+    ("nudge_back", "Pitch", "Mover la onda a la derecha (retrasar)", "Move waveform right (back)", True, True),
+    ("nudge_fwd", "Pitch", "Mover la onda a la izquierda (adelantar)", "Move waveform left (forward)", True, True),
     ("pitch_up", "Pitch", "Pitch +", "Pitch +", True, False),
     ("pitch_down", "Pitch", "Pitch -", "Pitch -", True, False),
     ("pitch_bend_up", "Pitch", "Acelerar (mientras se pulsa)", "Bend up (while held)", True, True),
@@ -157,8 +157,8 @@ DEFAULT_BINDINGS = [
     Binding("C", "cue"),
     Binding("Shift+C", "set_cue"),
     Binding("M", "magic"),
-    Binding("Left", "nudge_back"),
-    Binding("Right", "nudge_fwd"),
+    Binding("Left", "nudge_fwd"),      # the waveform moves the way the arrow points
+    Binding("Right", "nudge_back"),
     Binding("Shift+Left", "crossfader_left"),
     Binding("Shift+Right", "crossfader_right"),
     Binding("Down", "crossfader_center"),
@@ -216,15 +216,24 @@ class ShortcutMap:
         changed = False
         for b in self.bindings:
             if b.keys == "Left" and b.action == "crossfader_left":
-                b.action, changed = "nudge_back", True
-            elif b.keys == "Right" and b.action == "crossfader_right":
                 b.action, changed = "nudge_fwd", True
+            elif b.keys == "Right" and b.action == "crossfader_right":
+                b.action, changed = "nudge_back", True
         if changed:
             used = {b.keys for b in self.bindings}
             for keys, act in (("Shift+Left", "crossfader_left"), ("Shift+Right", "crossfader_right")):
                 if keys not in used:
                     self.bindings.append(Binding(keys, act))
             self._reindex()
+
+    def migrate_nudge_direction(self):
+        """1.0.4 / 1.0.5 had Left = nudge back: the waveform moved against the arrow. Swap them."""
+        for b in self.bindings:
+            if b.keys == "Left" and b.action == "nudge_back":
+                b.action = "nudge_fwd"
+            elif b.keys == "Right" and b.action == "nudge_fwd":
+                b.action = "nudge_back"
+        self._reindex()
 
     # ----- persistence (our format) -----
     def to_json(self) -> str:
