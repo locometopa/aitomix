@@ -211,6 +211,54 @@ xa = int(np.argmax(d1.wave[:ta.width(), 0]))
 ca, cb, cab = ta.pixelColor(xa, 30), tb.pixelColor(xa, 30), both.pixelColor(xa, 30)
 ok(ca.blue() > ca.red() and cb.red() > cb.blue() and min(cab.red(), cab.green(), cab.blue()) > 120,
    f"deck colours A {ca.name()} + B {cb.name()} overlap to {cab.name()}")
+ok(row.x() == r.x and row.width() == r.w, "no side column: the waveform uses the whole width")
+# shapes and sizes (Opciones -> Ondas: forma / tamaño)
+from waveview import WAVE_SHAPES, WAVE_SIZES
+d2w = win.engine.decks[2]
+if d2w.samples is None:
+    win.load_track_to_deck(SONGS[1], 2); pump(0.5)
+for shape in WAVE_SHAPES:
+    wv.shape = shape
+    img = QImage(800, 600, QImage.Format.Format_ARGB32); img.fill(0)
+    p = QPainter(img); wv.paint(p, r); p.end()
+    lit = sum(1 for x in range(row.x(), row.right(), 7) for y in range(row.y(), row.bottom(), 3)
+              if img.pixelColor(x, y).value() > 60)
+    ok(lit > 40, f"shape '{shape}' draws the waveform ({lit} lit samples)")
+    if shape == "halves":
+        top = [img.pixelColor(x, row.y() + 8) for x in range(row.x() + row.width() // 2 + 5, row.right(), 5)]
+        bot = [img.pixelColor(x, row.bottom() - 8) for x in range(row.x() + row.width() // 2 + 5, row.right(), 5)]
+        ok(sum(c.blue() > c.red() for c in top if c.value() > 60) > sum(c.red() > c.blue() for c in top if c.value() > 60)
+           and sum(c.red() > c.blue() for c in bot if c.value() > 60) > 0,
+           "halves: deck A (blue) on top, deck B (orange) below")
+wv.shape = "filled"
+t_small = wv._build_tile(d1.wave, 0, 60, 1, "filled", WAVE_SIZES["small"])
+t_large = wv._build_tile(d1.wave, 0, 60, 1, "filled", WAVE_SIZES["large"])
+lit_rows = lambda t: sum(1 for y in range(60) if any(t.pixelColor(x, y).value() > 30 for x in range(0, t.width(), 4)))
+ok(lit_rows(t_small) < lit_rows(t_large), f"size: small wave lower than large ({lit_rows(t_small)} < {lit_rows(t_large)} rows)")
+win.panels._cyc_wave_size(); win.panels._cyc_wave_shape()
+ok(wv.size == "small" and wv.shape == "bars", "options reach the waveform")
+win.panels.opt_wave_size, win.panels.opt_wave_shape = "large", "filled"; win._apply_stem_options()
+# grab: the song follows the mouse with no limit, deck holds still meanwhile
+def wmouse(kind, x, y):
+    btn = Qt.MouseButton.LeftButton
+    ev = QMouseEvent(kind, QPointF(x, y), QPointF(x, y), btn if kind != QEvent.Type.MouseMove else Qt.MouseButton.NoButton,
+                     btn, Qt.KeyboardModifier.NoModifier)
+    {QEvent.Type.MouseButtonPress: win.mousePressEvent, QEvent.Type.MouseMove: win.mouseMoveEvent,
+     QEvent.Type.MouseButtonRelease: win.mouseReleaseEvent}[kind](ev)
+d1.playing = False; d1.pos = SR * 5.0; hold0 = d1.scratch_hold
+y_a = r.y + 10
+wmouse(QEvent.Type.MouseButtonPress, r.x + r.w // 2, y_a)
+ok(d1.scratching and d1.scratch_hold, "grabbing the waveform holds deck A still")
+wmouse(QEvent.Type.MouseMove, r.x + r.w // 2 - 100, y_a)
+moved = (d1.pos - SR * 5.0) / SR
+ok(abs(moved - 100 * wv.sec_per_px(r, d1)) < 0.01, f"dragging 100 px left moves the song {moved:.2f} s forward")
+wmouse(QEvent.Type.MouseMove, -200000, y_a)
+ok(d1.pos == len(d1.samples) - 1, "dragging far enough reaches the very end of the song")
+wmouse(QEvent.Type.MouseMove, 200000, y_a)
+ok(d1.pos == 0.0, "and back to the very start")
+wmouse(QEvent.Type.MouseButtonRelease, 200000, y_a)
+ok(not d1.scratching and d1.scratch_hold == hold0, "letting go: deck carries on as before")
+d1.pos = SR * 5.0
 z0 = wv.sec_window; wv.zoom(3); wv.zoom(-100)
 ok(wv.sec_window == 24.0 and z0 == 8.0, "wheel zoom, clamped")
 wv.sec_window = 8.0
@@ -259,7 +307,7 @@ win.panels._cyc_waveform()
 
 # ---------- skins ----------
 default = parse_atomix_skin(os.path.join(ASSETS, "Skins", "Default.xml"))
-for name in ("Moderna", "Negro", "Party"):
+for name in ("Moderna", "Negro"):
     sk = parse_atomix_skin(os.path.join(ASSETS, "Skins", name + ".xml"))
     ok(not sk.image.isNull() and sk.image.height() == default.image.height()
        and [b.action for b in sk.buttons] == [b.action for b in default.buttons], f"{name}: every control of the original")
@@ -272,15 +320,59 @@ ok(mod.is_mask_opaque(song.clipmask, 87 + 81, 87) and not mod.is_mask_opaque(son
    "Moderna: the position ring is lit only on the ring")
 bg = mod.image.pixelColor(400, 450)
 ok(bg.value() < 40, f"Moderna: dark panels ({bg.name()})")
+# Party: its own layout, like the controller
 party = parse_atomix_skin(os.path.join(ASSETS, "Skins", "Party.xml"))
-sync = next(b for b in party.buttons if b.action == "magic" and b.chan == 1)
-ok(party.is_mask_opaque(sync.clipmask, sync.w // 2, sync.h // 2) and not party.is_mask_opaque(sync.clipmask, 1, 1),
-   "Party: SYNC is a framed rectangle (its own mask)")
-px = party.image.pixelColor(sync.x + sync.w // 2, sync.y + 12)
-ok(px.blue() > px.red(), f"Party: SYNC drawn in blue ({px.name()})")
+acts = {(bt.action, bt.chan) for bt in party.buttons}
+need = {(a_, c_) for c_ in (1, 2) for a_ in ("hotcue1", "hotcue2", "hotcue3", "hotcue4", "magic", "cue", "play_pause",
+                                              "pfl", "load_selected", "select", "loop1", "loop8", "stop")}
+ok(need <= acts and {"menu_files", "menu_config", "mix", "close"} <= {bt.action for bt in party.buttons},
+   "Party: pads, SYNC/CUE/PLAY, headphones, LOAD, loops, tabs")
+sl = {(x.action, x.chan): x for x in party.sliders}
+ok(all(k in sl for k in (("filter", 1), ("filter", 2), ("master", 0), ("head_gain", 0), ("crossfader", 0)))
+   and sl[("song_pos", 1)].orientation == "bar" and sl[("pitch", 1)].orientation == "vertical",
+   "Party: FILTER / MAIN / HEADPHONE knobs, progress bar, vertical pitch faders")
+ok(party.width == 1000 and party.rhythm.w > 900 and not any(x.orientation == "circle" for x in party.sliders),
+   f"Party: {party.width}x{party.height}, waveform {party.rhythm.w} px wide, no AtomixMP3 circles")
+pads = sorted((bt for bt in party.buttons if bt.action.startswith("hotcue")), key=lambda bt: (bt.chan, bt.y, bt.x))
+ok([bt.action for bt in pads] == ["hotcue1", "hotcue2", "hotcue3", "hotcue4"] * 2, "Party: pads 1-2 / 3-4 on both decks")
 win.load_skin(os.path.join(ASSETS, "Skins", "Party.xml")); pump(0.1)
-ok(win.skin.name == "AITOMIX Party", "Party skin loads in the window")
-win.engine.decks[1].hotcues[0] = win.engine.decks[1].pos + 44100
+ok(win.skin.name == "AITOMIX Party" and win.width() == 1000, "Party skin loads in the window (1000 px wide)")
+dA = win.engine.decks[1]
+dA.playing = False
+
+def click_at(x, y, button=Qt.MouseButton.LeftButton):
+    for kind in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonRelease):
+        ev = QMouseEvent(kind, QPointF(x, y), QPointF(x, y), button, button, Qt.KeyboardModifier.NoModifier)
+        (win.mousePressEvent if kind == QEvent.Type.MouseButtonPress else win.mouseReleaseEvent)(ev)
+
+pad = next(bt for bt in party.buttons if bt.action == "hotcue2" and bt.chan == 1)
+dA.hotcues = [None] * 4; dA.pos = SR * 4.0
+click_at(pad.x + pad.w // 2, pad.y + pad.h // 2)
+ok(dA.hotcues[1] == SR * 4.0 and win._is_button_selected(pad), "Party: pad 2 sets hot cue 2 (lit)")
+bar = sl[("song_pos", 1)]
+click_at(bar.x + bar.w // 4, bar.y + bar.h // 2)
+ok(abs(dA.position_norm() - 0.25) < 0.01, f"Party: clicking the progress bar seeks ({dA.position_norm():.2f})")
+flt = sl[("filter", 1)]
+win._set_slider_value(flt, 0.2); ok(dA.fx_filter and abs(win._get_slider_value(flt) - 0.2) < 1e-6, "Party: FILTER knob left = low-pass")
+win._set_slider_value(flt, 0.5); ok(not dA.fx_filter, "Party: FILTER knob centre = off")
+win._set_slider_value(sl[("master", 0)], 0.7); ok(abs(win.engine.master_gain - 0.7) < 1e-6, "Party: MAIN knob")
+pfl = next(bt for bt in party.buttons if bt.action == "pfl" and bt.chan == 2)
+click_at(pfl.x + pfl.w // 2, pfl.y + pfl.h // 2)
+ok(win.engine.pfl_chan == 2 and win._is_button_selected(pfl), "Party: headphone button B")
+click_at(pfl.x + pfl.w // 2, pfl.y + pfl.h // 2)
+# jog: turning it a quarter clockwise moves the song 1/4 of 1.8 s
+jog = next(z for z in party.dropzones if z.jog and z.chan == "1")
+cx, cy, rr = jog.mousecircle
+dA.pos = SR * 10.0
+for kind, (x, y) in ((QEvent.Type.MouseButtonPress, (cx, cy - rr + 10)), (QEvent.Type.MouseMove, (cx + rr - 10, cy)),
+                     (QEvent.Type.MouseButtonRelease, (cx + rr - 10, cy))):
+    btn = Qt.MouseButton.LeftButton
+    ev = QMouseEvent(kind, QPointF(x, y), QPointF(x, y), btn if kind != QEvent.Type.MouseMove else Qt.MouseButton.NoButton,
+                     btn, Qt.KeyboardModifier.NoModifier)
+    {QEvent.Type.MouseButtonPress: win.mousePressEvent, QEvent.Type.MouseMove: win.mouseMoveEvent,
+     QEvent.Type.MouseButtonRelease: win.mouseReleaseEvent}[kind](ev)
+moved = (dA.pos - SR * 10.0) / SR
+ok(abs(moved - 0.45) < 0.02 and not dA.scratching, f"Party: a quarter turn of the jog = {moved:.2f} s forward")
 win.grab()
 win.load_skin(os.path.join(ASSETS, "Skins", "Moderna.xml")); pump(0.1)
 ok(win.skin.name == "AITOMIX Moderna", "Moderna skin loads in the window")

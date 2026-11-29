@@ -79,8 +79,8 @@ for dy in range(s.h):
 for t in (QEvent.Type.MouseButtonPress,QEvent.Type.MouseButtonRelease,QEvent.Type.MouseButtonDblClick,QEvent.Type.MouseButtonRelease):
     app.sendEvent(w,QMouseEvent(t,sp,sp,Qt.MouseButton.LeftButton,Qt.MouseButton.NoButton,Qt.KeyboardModifier.NoModifier))
 ok(abs(w.engine.decks[1].level-1.0)<1e-6, "double click resets level slider")
-# 5. scratch stops when mouse still
-w.active_deck=1; r=w.skin.rhythm; p1=QPointF(r.x+100,r.y+20); p2=QPointF(r.x+120,r.y+20)  # upper half = deck A
+# 5. scratch stops when mouse still (classic curves: drag = scratch by speed; modern waves grab the song)
+w.panels.opt_waveform='classic'; w.active_deck=1; r=w.skin.rhythm; p1=QPointF(r.x+100,r.y+20); p2=QPointF(r.x+120,r.y+20)  # upper half = deck A
 app.sendEvent(w,QMouseEvent(QEvent.Type.MouseButtonPress,p1,p1,Qt.MouseButton.LeftButton,Qt.MouseButton.LeftButton,Qt.KeyboardModifier.NoModifier))
 app.sendEvent(w,QMouseEvent(QEvent.Type.MouseMove,p2,p2,Qt.MouseButton.NoButton,Qt.MouseButton.LeftButton,Qt.KeyboardModifier.NoModifier))
 v=w.engine.decks[1].scratch_vel
@@ -88,6 +88,7 @@ t0=time.time()
 while time.time()-t0<0.3: app.processEvents()
 ok(v!=0 and w.engine.decks[1].scratch_vel==0, f"scratch vel {v} -> {w.engine.decks[1].scratch_vel} when mouse still")
 app.sendEvent(w,QMouseEvent(QEvent.Type.MouseButtonRelease,p2,p2,Qt.MouseButton.LeftButton,Qt.MouseButton.NoButton,Qt.KeyboardModifier.NoModifier))
+w.panels.opt_waveform='modern'
 # 1. corrupt file
 bad=os.path.join(os.environ.get("SP", os.environ.get("TEMP", ".")),"bad.mp3"); open(bad,"wb").write(b"\x00"*5000)
 t=time.time()

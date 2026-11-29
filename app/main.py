@@ -32,7 +32,7 @@ from waveview import WaveformView
 from i18n_shortcuts import LanguagePack
 from skin_parser import AtomixSkin, parse_atomix_skin, ButtonSpec, SliderSpec, TextZoneSpec
 from panels import AtomixBrowserPanels, AUDIO_EXTS, extra_string
-from shortcuts import ShortcutMap, is_momentary
+from shortcuts import ACTIONS, ShortcutMap, is_momentary
 from paths import assets_dir
 from version import APP_NAME, __version__
 from updater import UpdateChecker, download_installer, launch_installer, updates_enabled
@@ -42,6 +42,7 @@ SETTINGS_ORG = "AtomixMP3Replica"
 SETTINGS_APP = "AtomixMP3"
 NUDGE_BEND = 0.02        # arrow keys while playing: +-2 % speed while held (fine beat matching)
 NUDGE_STEP_SEC = 0.010   # arrow keys while paused: 10 ms per press / key repeat
+JOG_REV_SEC = 1.8        # a skin jog wheel: one turn = 1.8 s of song (a 33 rpm record)
 INSTANCE_SERVER = f"AtomixMP3Replica-{os.environ.get('USERNAME', 'user')}"
 
 # Skin actions -> <ToolTips> keys in the language files ('Info-Burbujas')
@@ -112,6 +113,8 @@ class AtomixMP3Window(QWidget):
         self._drag_start_val = 0.0
         self._drag_rhythm = False
         self._drag_rhythm_x = 0
+        self._wave_grab = None   # (chan, start pos, start x, saved scratch_hold) while dragging the waveform
+        self._jog_grab = None    # (chan, last angle, centre, saved scratch_hold) while turning a skin jog
         self._last_scratch_move = 0.0
         self._bend_slider: SliderSpec | None = None
         self._bend_restore = 0.0
@@ -374,6 +377,8 @@ class AtomixMP3Window(QWidget):
         if self.stems.use_gpu != use_gpu:
             self.stems.use_gpu = use_gpu
             self.stems._sep = None  # recreated with the new provider on the next separation
+        self.wave_view.size = self.panels.opt_wave_size
+        self.wave_view.shape = self.panels.opt_wave_shape
         names = {"vocals": "StemVocals", "drums": "StemDrums", "bass": "StemBass", "other": "StemOther"}
         self.panels.set_stem_labels({k: extra_string(self.lang, v) for k, v in names.items()})
 
@@ -534,6 +539,12 @@ class AtomixMP3Window(QWidget):
     def _get_slider_value(self, s: SliderSpec) -> float:
         if s.action == "crossfader":
             return self.engine.crossfader
+        if s.action == "master":
+            return float(np.clip(self.engine.master_gain, 0.0, 1.0))
+        if s.action == "head_gain":
+            return float(np.clip(self.engine.cue_volume / 1.5, 0.0, 1.0))
+        if s.action == "cue_mix":
+            return float(self.engine.cue_mix)
         d = self.engine.decks.get(s.chan)
         if not d:
             return 0.5
@@ -551,6 +562,8 @@ class AtomixMP3Window(QWidget):
             return 0.0 if d.kill_medium else d.medium
         if s.action == "bass":
             return 0.0 if d.kill_bass else d.bass
+        if s.action == "filter":
+            return float(d.fx_filter_cutoff) if d.fx_filter else 0.5
         return 0.5
 
     def _set_slider_value(self, s: SliderSpec, val: float):
@@ -558,6 +571,15 @@ class AtomixMP3Window(QWidget):
         if s.action == "crossfader":
             self.engine.crossfader = val
             self.engine.automix_active = False
+            return
+        if s.action == "master":
+            self.engine.master_gain = val
+            return
+        if s.action == "head_gain":
+            self.engine.cue_volume = val * 1.5
+            return
+        if s.action == "cue_mix":
+            self.engine.cue_mix = val
             return
         d = self.engine.decks.get(s.chan)
         if not d:
@@ -586,6 +608,14 @@ class AtomixMP3Window(QWidget):
             d.kill_bass = False
             d.bass = val
             d._eq_dirty = True
+        elif s.action == "filter":      # one knob: centre = off, left = low-pass, right = high-pass
+            if abs(val - 0.5) < 0.03:
+                if d.fx_filter:
+                    d.set_effect("filter", False)
+            else:
+                d.fx_filter_cutoff = val
+                if not d.fx_filter:
+                    d.set_effect("filter", True)
 
     def _is_button_selected(self, b: ButtonSpec) -> bool:
         if b.action.startswith("menu_"):
@@ -606,6 +636,22 @@ class AtomixMP3Window(QWidget):
                 return d.loop_beats == int(b.action[4:])
             except Exception:
                 return False
+        if b.action.startswith("hotcue") and b.action[6:].isdigit():
+            i = int(b.action[6:]) - 1
+            return 0 <= i < len(d.hotcues) and d.hotcues[i] is not None
+        if b.action == "pfl":
+            return self.engine.pfl_chan == b.chan
+        if b.action == "sync":
+            o = self.engine.decks[2 if b.chan == 1 else 1]
+            pr = self.engine.pitch_range
+            return (d.samples is not None and o.samples is not None and d.bpm > 0 and o.bpm > 0 and
+                    abs(d.effective_bpm(pr) - o.effective_bpm(pr)) < 0.05)
+        if b.action in ("effect1", "effect2", "effect3"):
+            units = [u for u in self.panels.fx_cols if u.chan == b.chan]
+            i = int(b.action[-1]) - 1
+            return i < len(units) and units[i].is_on()
+        if b.action.startswith("stem_") and b.action[5:] in d.stem_on:
+            return d.stem_on[b.action[5:]]
         return False
 
     # ---------- Masked Sprite Helper ----------
@@ -749,6 +795,13 @@ class AtomixMP3Window(QWidget):
             pm = self._get_sprite(sx, sy, s.w, s.h, s.clipmask)
             p.drawPixmap(s.x, s.y, pm)
 
+        elif s.orientation == "bar" and s.selected:
+            # progress bar: the lit image up to the current value
+            w = int(round(val * s.w))
+            if w > 0:
+                pm = self._get_sprite(s.selected[0], s.selected[1], w, s.h, None)
+                p.drawPixmap(s.x, s.y, pm)
+
         elif s.orientation == "circle" and s.circle and s.selected:
             c = s.circle
             pm = self._get_sprite(s.selected[0], s.selected[1], s.w, s.h, s.clipmask)
@@ -889,6 +942,8 @@ class AtomixMP3Window(QWidget):
         return None
 
     def _slider_val_from_point(self, s: SliderSpec, pt: QPoint) -> float:
+        if s.orientation == "bar":
+            return (pt.x() - s.x) / max(1.0, s.w)
         if s.orientation == "horizontal":
             fw = s.fader.w if s.fader else 0
             return (pt.x() - s.x - fw / 2.0) / max(1.0, s.w - fw)
@@ -911,6 +966,28 @@ class AtomixMP3Window(QWidget):
         pt = event.position().toPoint()
         if self._drag_window_pos is not None:
             self.move(event.globalPosition().toPoint() - self._drag_window_pos)
+            return
+        if self._jog_grab is not None:
+            chan, a0, (cx, cy), hold = self._jog_grab
+            d = self.engine.decks[chan]
+            a1 = math.atan2(pt.y() - cy, pt.x() - cx)
+            da = (a1 - a0 + math.pi) % (2 * math.pi) - math.pi     # clockwise = forward
+            self._jog_grab = (chan, a1, (cx, cy), hold)
+            if d.samples is not None:
+                with d.lock:
+                    d.pos = float(np.clip(d.pos + da / (2 * math.pi) * JOG_REV_SEC * SAMPLE_RATE,
+                                          0.0, len(d.samples) - 1))
+                self.update()
+            return
+        if self._wave_grab is not None:
+            # the song follows the mouse: no speed limit, from the start to the very end
+            chan, pos0, x0, _ = self._wave_grab
+            d = self.engine.decks[chan]
+            if d.samples is not None:
+                spp = self.wave_view.sec_per_px(self.skin.rhythm, d)
+                with d.lock:
+                    d.pos = float(np.clip(pos0 + (x0 - pt.x()) * spp * SAMPLE_RATE, 0.0, len(d.samples) - 1))
+                self.update()
             return
         if self._drag_rhythm:
             dx = pt.x() - self._drag_rhythm_x
@@ -1009,7 +1086,16 @@ class AtomixMP3Window(QWidget):
                 if not self.wave_view.in_wave(r, pt.x(), pt.y()):
                     return
                 lanes = self.wave_view.lanes(r)
-                self._scratch_chan = 1 if pt.y() < lanes[2].y() else 2
+                chan = 1 if pt.y() < lanes[2].y() else 2
+                d = self.engine.decks[chan]
+                if self.panels.opt_scratch == "Disabled" or d.samples is None:
+                    return
+                # grab the waveform: the deck holds still while dragged, then carries on
+                self._wave_grab = (chan, d.pos, pt.x(), d.scratch_hold)
+                d.scratch_hold = True          # hold still while grabbed, even when playing
+                d.scratching = True
+                d.scratch_vel = 0.0
+                return
             else:
                 self._scratch_chan = self.active_deck
             if self.panels.opt_scratch == "Disabled":
@@ -1017,6 +1103,20 @@ class AtomixMP3Window(QWidget):
             self._drag_rhythm = True
             self._drag_rhythm_x = pt.x()
             return
+
+        # 3b. Jog wheel of a skin (<dropzone jog="true">): turn it to move the song like a record
+        for dz in self.skin.dropzones:
+            if dz.jog and dz.mousecircle and dz.chan in ("1", "2"):
+                cx, cy, rr = dz.mousecircle
+                if (pt.x() - cx) ** 2 + (pt.y() - cy) ** 2 <= rr * rr:
+                    d = self.engine.decks[int(dz.chan)]
+                    if d.samples is not None and self.panels.opt_scratch != "Disabled":
+                        self._jog_grab = (int(dz.chan), math.atan2(pt.y() - cy, pt.x() - cx), (cx, cy),
+                                          d.scratch_hold)
+                        d.scratch_hold = True
+                        d.scratching = True
+                        d.scratch_vel = 0.0
+                    return
 
         # 4. TextZone toggle (<text> <-> <text2>)
         for idx, tz in enumerate(self.skin.textzones):
@@ -1062,6 +1162,18 @@ class AtomixMP3Window(QWidget):
             self.update()
             return
         self._drag_window_pos = None
+        if self._jog_grab is not None:
+            d = self.engine.decks[self._jog_grab[0]]
+            d.scratching = False
+            d.scratch_vel = 0.0
+            d.scratch_hold = self._jog_grab[3]
+            self._jog_grab = None
+        if self._wave_grab is not None:
+            d = self.engine.decks[self._wave_grab[0]]
+            d.scratching = False
+            d.scratch_vel = 0.0
+            d.scratch_hold = self._wave_grab[3]
+            self._wave_grab = None
         if self._drag_rhythm:
             self._drag_rhythm = False
             self.engine.decks[self._scratch_chan].scratching = False
@@ -1132,6 +1244,11 @@ class AtomixMP3Window(QWidget):
                     d.set_loop(int(act[4:]))
                 except Exception:
                     pass
+            elif act in ACTIONS:
+                self.execute_action(act, {1: "left", 2: "right"}.get(b.chan, "default"))
+            return
+        if act in ACTIONS:                      # app-wide actions placed on a skin
+            self.execute_action(act)
 
     # ---------- Drag & Drop (from Browser or Windows Explorer onto Deck 1 / Deck 2) ----------
     def dragEnterEvent(self, event: QDragEnterEvent):

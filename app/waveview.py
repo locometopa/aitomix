@@ -20,7 +20,7 @@ from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPen, QPolygonF
 from audio_engine import SAMPLE_RATE, WAVE_RATE
 
 TILE = 2048                    # waveform columns per cached image tile
-SIDE_W = 52                    # left info column (deck letter, BPM, stem status)
+SIDE_W = 0                     # no info column: the waveform uses the whole width
 GAP_H = 6                      # phase meter strip under the row
 
 BAND_SCALE = (1.0, 0.5, 0.2)     # relative height of each band (normalised per band in the data)
@@ -33,6 +33,9 @@ DECK_BANDS = {
     2: ((0xE6, 0x6E, 0x0A), (0xF0, 0xA4, 0x40), (0xF5, 0xD8, 0xA8)),
 }
 WAVE_GAIN = 0.78
+WAVE_SIZES = {"small": 0.55, "medium": 0.8, "large": 1.0}     # wave height (Opciones -> Ondas: tamaño)
+WAVE_SHAPES = ("filled", "bars", "outline", "halves")           # Opciones -> Ondas: forma
+BAR_W, BAR_GAP = 3, 1
 
 
 class WaveformView:
@@ -42,6 +45,8 @@ class WaveformView:
         self._tiles: dict[int, tuple] = {}   # chan -> (key, {tile index: QImage})
         self.status_text = {"eq": "EQ", "ai": "IA"}
         self.model_progress = lambda: -1.0    # AI model download (set by the main window)
+        self.size = "large"
+        self.shape = "filled"
 
     # ---------- geometry ----------
     @staticmethod
@@ -58,41 +63,71 @@ class WaveformView:
     def in_wave(self, r, x: int, y: int) -> bool:
         return r.x + SIDE_W <= x < r.x + r.w and r.y <= y < r.y + r.h
 
+    def sec_per_px(self, r, d) -> float:
+        """Seconds of the song per screen pixel for deck d (dragging the waveform)."""
+        row = self.row(r)
+        speed = max(0.05, d.speed_ratio(self.engine.pitch_range))
+        return speed * self.sec_window / max(1, row.width())
+
     def zoom(self, steps: float):
         self.sec_window = float(np.clip(self.sec_window * (0.85 ** steps), 3.0, 24.0))
 
     # ---------- waveform tiles ----------
     def _tile(self, chan: int, deck, idx: int, h: int) -> QImage | None:
-        key = (deck.load_id, h)
+        key = (deck.load_id, h, self.shape, self.size)
         cached = self._tiles.get(chan)
         if cached is None or cached[0] != key:
             cached = (key, {})
             self._tiles[chan] = cached
         img = cached[1].get(idx)
         if img is None:
-            img = self._build_tile(deck.wave, idx, h, chan)
+            img = self._build_tile(deck.wave, idx, h, chan, self.shape, WAVE_SIZES.get(self.size, 1.0))
             cached[1][idx] = img
         return img
 
     @staticmethod
-    def _build_tile(wave: np.ndarray, idx: int, h: int, chan: int = 1) -> QImage | None:
+    def _build_tile(wave: np.ndarray, idx: int, h: int, chan: int = 1, shape: str = "filled",
+                    size: float = 1.0) -> QImage | None:
         seg = wave[idx * TILE:(idx + 1) * TILE]
         if len(seg) == 0:
             return None
         w = len(seg)
         half = (h - 2) / 2.0
+        if shape == "halves":                 # A grows up from the centre line, B down: no overlap
+            half = h - 2.0
         # Each band at its own height, drawn low -> mid -> high on top of each other:
         # kicks stand out as tall dark-coloured peaks, mids/highs as lighter shades.
-        heights = [np.clip(seg[:, i], 0.0, 1.0) ** BAND_GAMMA * scale * half
+        heights = [np.clip(seg[:, i], 0.0, 1.0) ** BAND_GAMMA * scale * half * size
                    for i, scale in enumerate(BAND_SCALE)]
-        dist = np.abs(np.arange(h, dtype=np.float32) - (h - 1) / 2.0)[:, None]
+        if shape == "bars":                   # same height across each bar, 1 px gap between bars
+            n = (w + BAR_W - 1) // BAR_W
+            pad = n * BAR_W - w
+            heights = [np.repeat(np.pad(hh, (0, pad)).reshape(n, BAR_W).max(axis=1), BAR_W)[:w] for hh in heights]
+        ys = np.arange(h, dtype=np.float32)
+        if shape == "halves":
+            dist = ((h - 1) - ys if chan == 1 else ys)[:, None]   # tile is placed on its half
+        else:
+            dist = np.abs(ys - (h - 1) / 2.0)[:, None]
         img = np.zeros((h, w, 4), dtype=np.uint8)  # BGRA, black = nothing (additive drawing)
-        for hh, (r_, g_, b_) in zip(heights, DECK_BANDS.get(chan, DECK_BANDS[1])):
-            m = dist <= hh[None, :]
-            # brighter towards the centre line, a bit darker at the tips
-            shade = WAVE_GAIN * (1.0 - 0.35 * np.clip(dist / (hh[None, :] + 1e-3), 0, 1))
+        bands = DECK_BANDS.get(chan, DECK_BANDS[1])
+        if shape == "outline":                # only the edge of the waveform + a faint fill
+            hh = np.maximum.reduce(heights)
+            r_, g_, b_ = bands[1]
+            edge = np.abs(dist - hh[None, :]) <= 1.0
+            inside = dist < hh[None, :]
             for c, v in ((0, b_), (1, g_), (2, r_)):
-                img[..., c] = np.where(m, (v * shade).astype(np.uint8), img[..., c])
+                img[..., c] = np.where(edge, int(v * WAVE_GAIN * 1.2) if v * 1.2 < 255 else 255,
+                                       np.where(inside, int(v * 0.18), 0))
+        else:
+            for hh, (r_, g_, b_) in zip(heights, bands):
+                m = dist <= hh[None, :]
+                # brighter towards the centre line, a bit darker at the tips
+                shade = WAVE_GAIN * (1.0 - 0.35 * np.clip(dist / (hh[None, :] + 1e-3), 0, 1))
+                for c, v in ((0, b_), (1, g_), (2, r_)):
+                    img[..., c] = np.where(m, (v * shade).astype(np.uint8), img[..., c])
+        if shape == "bars":
+            gap = (np.arange(w) % BAR_W) == BAR_W - 1
+            img[:, gap, :3] = 0
         img[..., 3] = 255
         qimg = QImage(img.tobytes(), w, h, w * 4, QImage.Format.Format_ARGB32_Premultiplied)
         return qimg.copy()
@@ -134,8 +169,6 @@ class WaveformView:
         p.fillRect(QRect(wave_x, row.y(), mid_x - wave_x, row.height()), QColor(0, 0, 0, 90))
         p.restore()
 
-        for chan in (1, 2):
-            self._paint_side(p, chan, self.engine.decks[chan], lanes[chan])
         self._paint_phase(p, r, row, mid_x)
         # centre playhead
         p.setPen(QPen(QColor(255, 255, 255, 235), 1))
@@ -156,14 +189,19 @@ class WaveformView:
     def _paint_wave(self, p: QPainter, chan: int, d, row: QRect, mid_x: int, pps: float):
         pos, tps, t0, t1 = self._view(d, row, mid_x, pps)
         c0, c1 = int(math.floor(t0 * WAVE_RATE)), int(math.ceil(t1 * WAVE_RATE))
+        if self.shape == "halves":
+            th = row.height() // 2
+            y0 = row.y() if chan == 1 else row.y() + row.height() - th
+        else:
+            th, y0 = row.height(), row.y()
         for ti in range(max(0, c0 // TILE), max(0, c1 // TILE) + 1):
-            img = self._tile(chan, d, ti, row.height())
+            img = self._tile(chan, d, ti, th)
             if img is None:
                 continue
             col0 = ti * TILE
             x0 = mid_x + ((col0 / WAVE_RATE) - pos) / tps
             x1 = mid_x + (((col0 + img.width()) / WAVE_RATE) - pos) / tps
-            p.drawImage(QRectF(x0, row.y(), x1 - x0, row.height()), img, QRectF(0, 0, img.width(), img.height()))
+            p.drawImage(QRectF(x0, y0, x1 - x0, th), img, QRectF(0, 0, img.width(), img.height()))
 
     def _paint_marks(self, p: QPainter, chan: int, d, half: QRect, row: QRect, mid_x: int, pps: float):
         """Loop, beat grid and cue of one deck, on its half of the row."""

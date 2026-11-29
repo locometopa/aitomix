@@ -100,6 +100,7 @@ class DropZoneSpec:
     w: int = 0
     h: int = 0
     mousecircle: tuple[int, int, int] | None = None
+    jog: bool = False       # jog="true": dragging round it moves the song like a record
 
 
 @dataclass
@@ -356,6 +357,7 @@ def parse_atomix_skin(xml_path: str) -> AtomixSkin:
                     w=_int(sz, "width"),
                     h=_int(sz, "height"),
                     mousecircle=(_int(mc, "x"), _int(mc, "y"), _int(mc, "r")) if mc is not None else None,
+                    jog=el.attrib.get("jog", "").lower() in ("true", "1", "yes"),
                 )
             )
         elif tag == "textzone":

@@ -576,6 +576,18 @@ _EXTRA_STRINGS = {
     "StemDrums": {"Español": "BAT", "English": "DRM", "Français": "BAT", "German": "DRM"},
     "StemBass": {"Español": "BAJ", "English": "BAS", "Français": "BAS", "German": "BASS"},
     "StemOther": {"Español": "RES", "English": "OTH", "Français": "AUT", "German": "REST"},
+    "OptWaveSize": {"Español": "Tamaño de la onda", "English": "Waveform size", "Français": "Taille de l'onde",
+                    "German": "Wellenform-Größe"},
+    "OptWaveShape": {"Español": "Forma de la onda", "English": "Waveform shape", "Français": "Forme de l'onde",
+                     "German": "Wellenform-Form"},
+    "WaveSmall": {"Español": "Pequeña", "English": "Small", "Français": "Petite", "German": "Klein"},
+    "WaveMedium": {"Español": "Mediana", "English": "Medium", "Français": "Moyenne", "German": "Mittel"},
+    "WaveLarge": {"Español": "Grande", "English": "Large", "Français": "Grande", "German": "Groß"},
+    "WaveFilled": {"Español": "Relleno", "English": "Filled", "Français": "Pleine", "German": "Gefüllt"},
+    "WaveBars": {"Español": "Barras", "English": "Bars", "Français": "Barres", "German": "Balken"},
+    "WaveOutline": {"Español": "Contorno", "English": "Outline", "Français": "Contour", "German": "Kontur"},
+    "WaveHalves": {"Español": "Mitades (A arriba, B abajo)", "English": "Halves (A top, B bottom)",
+                   "Français": "Moitiés (A haut, B bas)", "German": "Hälften (A oben, B unten)"},
     "OptMidi": {"Español": "Controlador MIDI...", "English": "MIDI controller...",
                 "Français": "Contrôleur MIDI...", "German": "MIDI-Controller..."},
     "OptYouTube": {"Español": "YouTube", "English": "YouTube", "Français": "YouTube", "German": "YouTube"},
@@ -1493,6 +1505,8 @@ class AtomixBrowserPanels(QStackedWidget):
         self.opt_waveform = "modern"     # modern (3-band lanes) / classic (AtomixMP3 curves)
         self.opt_ai_stems = "gpu"        # gpu (DirectML, CPU fallback) / cpu / off
         self.opt_youtube = False         # YouTube as a source in Buscar (off by default)
+        self.opt_wave_size = "large"     # small / medium / large
+        self.opt_wave_shape = "filled"   # filled / bars / outline / halves
         self.ai_device = lambda: ""      # set by the main window: GPU name / "CPU" used for AI stems
         self._search_source = "local"    # local / youtube (Buscar panel)
         self.opt_tooltips = True
@@ -2428,6 +2442,12 @@ class AtomixBrowserPanels(QStackedWidget):
             ("mix_len", "MixLength", "Duración del Mix ", self._mixlen_key, self._cyc_mixlen, "MixLength"),
             ("waveform", None, "Ondas ", lambda: (None, ": " + extra_string(
                 self.lang, "WaveModern" if self.opt_waveform == "modern" else "WaveClassic")), self._cyc_waveform, None),
+            ("wave_size", None, "Tamaño de la onda ", lambda: (None, ": " + extra_string(
+                self.lang, {"small": "WaveSmall", "medium": "WaveMedium"}.get(self.opt_wave_size, "WaveLarge"))),
+             self._cyc_wave_size, None),
+            ("wave_shape", None, "Forma de la onda ", lambda: (None, ": " + extra_string(
+                self.lang, {"bars": "WaveBars", "outline": "WaveOutline", "halves": "WaveHalves"}.get(
+                    self.opt_wave_shape, "WaveFilled"))), self._cyc_wave_shape, None),
             ("ai_stems", None, "Stems IA ", lambda: (None, ": " + extra_string(
                 self.lang, {"gpu": "StemsGpu", "cpu": "StemsCpu"}.get(self.opt_ai_stems, "StemsOff"))
                 + self._ai_device_suffix()), self._cyc_ai_stems, None),
@@ -2490,7 +2510,8 @@ class AtomixBrowserPanels(QStackedWidget):
         name_key, name_def, val_fn, tt_key = self._opt_defs[key]
         row = self._opt_rows[key]
         extra_names = {"updates": "CheckUpdates", "waveform": "OptWaveform", "ai_stems": "OptAiStems",
-                       "youtube": "OptYouTube", "midi": "OptMidi"}
+                       "youtube": "OptYouTube", "midi": "OptMidi", "wave_size": "OptWaveSize",
+                       "wave_shape": "OptWaveShape"}
         name = self.lang.get("Options", name_key, name_def) if name_key else (
             extra_string(self.lang, extra_names[key]) if key in extra_names else name_def)
         row.setName(name.strip())
@@ -2534,6 +2555,14 @@ class AtomixBrowserPanels(QStackedWidget):
         self.fx_theme.stem_labels.update(labels)
         for u in self.fx_cols:
             u.update()
+
+    def _cyc_wave_size(self):
+        self._cycle("opt_wave_size", ["small", "medium", "large"])
+        self.options_changed.emit()
+
+    def _cyc_wave_shape(self):
+        self._cycle("opt_wave_shape", ["filled", "bars", "outline", "halves"])
+        self.options_changed.emit()
 
     def _cyc_youtube(self):
         self.opt_youtube = not self.opt_youtube
@@ -2582,6 +2611,7 @@ class AtomixBrowserPanels(QStackedWidget):
             "opt_mix_end": self.opt_mix_end, "opt_security": self.opt_security,
             "opt_charts": self.opt_charts, "opt_tooltips": self.opt_tooltips,
             "opt_waveform": self.opt_waveform, "opt_ai_stems": self.opt_ai_stems, "opt_youtube": self.opt_youtube,
+            "opt_wave_size": self.opt_wave_size, "opt_wave_shape": self.opt_wave_shape,
             "opt_multi_instance": self.opt_multi_instance,
             "master_tempo": e.master_tempo, "pitch_range": e.pitch_range,
             "crossfader_mode": e.crossfader_mode, "eq_enabled": e.eq_enabled,
@@ -2599,7 +2629,9 @@ class AtomixBrowserPanels(QStackedWidget):
         e = self.engine
         str_opts = {"opt_scratch": ["Enabled", "Hold", "Disabled"], "opt_mix_start": ["Cue", "FirstBeat", "Start"],
                     "opt_mix_end": ["LastBeat", "End", "Cue1"], "opt_security": ["None", "Ask", "Always"],
-                    "opt_waveform": ["modern", "classic"], "opt_ai_stems": ["gpu", "cpu", "off"]}
+                    "opt_waveform": ["modern", "classic"], "opt_ai_stems": ["gpu", "cpu", "off"],
+                    "opt_wave_size": ["small", "medium", "large"],
+                    "opt_wave_shape": ["filled", "bars", "outline", "halves"]}
         for k, allowed in str_opts.items():
             if s.get(k) in allowed:
                 setattr(self, k, s[k])

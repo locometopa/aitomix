@@ -58,8 +58,11 @@ py -3.12 -m venv .venv-export
   superpuestos a la misma escala de tiempo real: A en azul, B en naranja, y donde coinciden
   (bombos a la vez) se ve blanco. La rejilla de beats de A va en la mitad de arriba y la de B
   en la de abajo; sincronizados, forman una sola línea. Cue en amarillo, loop en verde, y
-  debajo una barra de fase: verde = en fase, amarillo/rojo = desfasado. La rueda del ratón
-  hace zoom; arrastrar en la mitad de arriba hace scratch en A, en la de abajo en B.
+  debajo una barra de fase: verde = en fase, amarillo/rojo = desfasado. Ocupan todo el ancho.
+  La rueda del ratón hace zoom. Arrastrar la onda (mitad de arriba = A, de abajo = B) agarra
+  la canción: sigue al ratón sin límite, del principio al final, y al soltar continúa.
+  Opciones → *Tamaño de la onda* (Pequeña / Mediana / Grande) y *Forma de la onda* (Relleno /
+  Barras / Contorno / Mitades: A arriba y B abajo sin superponerse).
 - **Stems** (un efecto más: en la pestaña Efectos se elige *Stems* en cualquier hueco de un plato;
   VOZ / BAT / BAJ / RES: clic quita/pone, clic derecho mantenido = solo esa parte mientras se
   pulsa; o atajos de teclado *Stems*): al cargar una canción hay stems rápidos por EQ en un par de segundos; después
@@ -102,7 +105,20 @@ marcados en la onda), *Loop* (1 / 2 / 4 / 8 beats), *Sample* (samples 1-4 en A, 
 *Effect* (pads 1-3 = huecos de efectos del plato, pad 4 = quitar/poner la voz). Los LEDs
 siguen el estado. El knob FILTER no está en el mapeo público: Opciones → *Controlador MIDI...*
 → seleccionarlo → *Aprender* y girarlo. Lo aprendido se guarda en `%APPDATA%\AITOMIX\controllers`.
-La skin **Party** imita el aspecto del controlador (`tools/make_party_skin.py`).
+La skin **Party** (`tools/make_party_skin.py`, 1000 × 732) tiene su propia disposición, la del
+controlador: onda grande arriba; en cada plato pantalla (artista, título, tiempo, BPM), barra de
+progreso (clic = ir ahí), jog (soltar una canción para cargarla; girarlo mueve la canción como un
+disco), 4 pads = hot cues, loops 1/2/4/8, SYNC / CUE / ▶II y pitch vertical; en el centro LEVEL /
+TREBLE / BASS / FILTER por canal, LOAD 1/2, HEADPHONE, MAIN, botones de auriculares, AUTO MIX,
+faders y crossfader; pestañas con nombre encima del panel de abajo.
+
+### Formato de skin: extensiones de AITOMIX
+- `<AtomixSkin width=".." height="..">`: cualquier tamaño de ventana; `<browser>` donde se quiera.
+- `<button action="...">` admite cualquier acción de los atajos (p. ej. `hotcue1`..`hotcue4`, `pfl`,
+  `sync`, `load_selected`, `effect1`, `stem_vocals`); con `chan` va al plato 1 o 2.
+- `<slider>`: acciones nuevas `filter` (centro = apagado), `master`, `head_gain`, `cue_mix`, y
+  `orientation="bar"` = barra de progreso (se pinta la imagen `<selected>` hasta el valor).
+- `<dropzone jog="true">` con `<mousecircle>`: jog que se gira con el ratón.
 
 Datos del usuario: ajustes en el registro (`HKCU\Software\AtomixMP3Replica`), caché de BPM
 y descargas en `%APPDATA%\AITOMIX`. Ni las actualizaciones ni la desinstalación los borran.
