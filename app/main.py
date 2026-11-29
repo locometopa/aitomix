@@ -345,7 +345,7 @@ class AtomixMP3Window(QWidget):
         self.update()
 
     def _apply_stem_options(self):
-        """'Stems IA' option -> stem manager; stem button labels in the current language."""
+        """'Stems IA' option -> stem manager; stem button labels (Effects panel) in the current language."""
         mode = self.panels.opt_ai_stems
         self.stems.ai_enabled = mode != "off"
         use_gpu = mode == "gpu"
@@ -353,7 +353,8 @@ class AtomixMP3Window(QWidget):
             self.stems.use_gpu = use_gpu
             self.stems._sep = None  # recreated with the new provider on the next separation
         names = {"vocals": "StemVocals", "drums": "StemDrums", "bass": "StemBass", "other": "StemOther"}
-        self.wave_view.labels = {k: extra_string(self.lang, v) for k, v in names.items()}
+        self.panels.stem_pad.set_labels({k: extra_string(self.lang, v) for k, v in names.items()},
+                                        extra_string(self.lang, "StemTip"))
 
     def _install_qt_translation(self):
         """Qt's own strings (key names like 'Espacio', Yes/No buttons) in the app language."""
@@ -947,15 +948,10 @@ class AtomixMP3Window(QWidget):
             self.update()
             return
 
-        # 3. Rhythm display: stem buttons, else scratch (the lane's deck in the modern view)
+        # 3. Rhythm display: scratch (modern view: upper half = deck A, lower half = deck B)
         r = self.skin.rhythm
         if r.x <= pt.x() < r.x + r.w and r.y <= pt.y() < r.y + r.h:
             if self.waveform_style == "modern":
-                hit = self.wave_view.hit_stem(r, pt.x(), pt.y())
-                if hit:
-                    self.engine.decks[hit[0]].toggle_stem(hit[1])
-                    self.update()
-                    return
                 if not self.wave_view.in_wave(r, pt.x(), pt.y()):
                     return
                 lanes = self.wave_view.lanes(r)

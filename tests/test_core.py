@@ -52,7 +52,7 @@ for t in (QEvent.Type.MouseButtonPress,QEvent.Type.MouseButtonRelease,QEvent.Typ
     app.sendEvent(w,QMouseEvent(t,sp,sp,Qt.MouseButton.LeftButton,Qt.MouseButton.NoButton,Qt.KeyboardModifier.NoModifier))
 ok(abs(w.engine.decks[1].level-1.0)<1e-6, "double click resets level slider")
 # 5. scratch stops when mouse still
-w.active_deck=1; r=w.skin.rhythm; p1=QPointF(r.x+100,r.y+50); p2=QPointF(r.x+120,r.y+50)
+w.active_deck=1; r=w.skin.rhythm; p1=QPointF(r.x+100,r.y+20); p2=QPointF(r.x+120,r.y+20)  # upper half = deck A
 app.sendEvent(w,QMouseEvent(QEvent.Type.MouseButtonPress,p1,p1,Qt.MouseButton.LeftButton,Qt.MouseButton.LeftButton,Qt.KeyboardModifier.NoModifier))
 app.sendEvent(w,QMouseEvent(QEvent.Type.MouseMove,p2,p2,Qt.MouseButton.NoButton,Qt.MouseButton.LeftButton,Qt.KeyboardModifier.NoModifier))
 v=w.engine.decks[1].scratch_vel

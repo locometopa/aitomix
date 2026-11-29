@@ -5,7 +5,7 @@ sys.path.insert(0, os.path.join(os.getcwd(), "app")); os.environ["QT_QPA_PLATFOR
 import numpy as np
 from PySide6.QtWidgets import QApplication
 from PySide6.QtCore import QSettings, Qt, QPointF, QEvent
-from PySide6.QtGui import QImage, QPainter, QMouseEvent
+from PySide6.QtGui import QColor, QImage, QPainter, QMouseEvent
 app = QApplication(sys.argv)
 import main
 main.SETTINGS_ORG = "AtomixMP3ReplicaTest"
@@ -180,28 +180,48 @@ else:
 r = win.skin.rhythm
 wv = win.wave_view
 lanes = wv.lanes(r)
-ok(lanes[1].bottom() < lanes[2].top() and lanes[2].bottom() <= r.y + r.h, "two lanes: deck A above deck B")
-rect = wv.stem_rects(lanes[2])["vocals"]
-ok(wv.hit_stem(r, rect.center().x(), rect.center().y()) == (2, "vocals"), "stem button hit test")
+row = wv.row(r)
+ok(lanes[1].bottom() + 1 == lanes[2].top() and lanes[1].top() == row.top() and lanes[2].bottom() == row.bottom(),
+   "one waveform row: deck A marks on the upper half, deck B on the lower half")
 img = QImage(800, 600, QImage.Format.Format_ARGB32); img.fill(0)
 p = QPainter(img); wv.paint(p, r); p.end()
-c = img.pixelColor(r.x + r.w // 2 + 40, lanes[1].center().y())
+c = img.pixelColor(row.center().x() + 40, row.center().y())
 ok(c.alpha() > 0 and (c.blue() > 100 or c.red() > 100), f"waveform drawn ({c.name()})")
+# A and B overlap additively: the same audio on both decks turns white-ish where both are drawn
+ta = wv._build_tile(d1.wave, 0, 60, 1); tb = wv._build_tile(d1.wave, 0, 60, 2)
+both = QImage(ta.size(), QImage.Format.Format_ARGB32_Premultiplied); both.fill(QColor(0, 0, 0))
+p = QPainter(both); p.setCompositionMode(QPainter.CompositionMode.CompositionMode_Plus)
+p.drawImage(0, 0, ta); p.drawImage(0, 0, tb); p.end()
+xa = int(np.argmax(d1.wave[:ta.width(), 0]))
+ca, cb, cab = ta.pixelColor(xa, 30), tb.pixelColor(xa, 30), both.pixelColor(xa, 30)
+ok(ca.blue() > ca.red() and cb.red() > cb.blue() and min(cab.red(), cab.green(), cab.blue()) > 120,
+   f"deck colours A {ca.name()} + B {cb.name()} overlap to {cab.name()}")
 z0 = wv.sec_window; wv.zoom(3); wv.zoom(-100)
 ok(wv.sec_window == 24.0 and z0 == 8.0, "wheel zoom, clamped")
 wv.sec_window = 8.0
 
-# clicking a stem button in the window toggles it
-def click(x, y):
-    for kind in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonRelease):
-        ev = QMouseEvent(kind, QPointF(x, y), QPointF(x, y), Qt.MouseButton.LeftButton,
-                         Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
-        (win.mousePressEvent if kind == QEvent.Type.MouseButtonPress else win.mouseReleaseEvent)(ev)
-rb = wv.stem_rects(lanes[1])["drums"]
-click(rb.center().x(), rb.center().y())
+# stems pad in the Effects panel
+pad = win.panels.stem_pad
+win.panels.setCurrentIndex(3); app.processEvents()
+ok(pad.isVisible() and pad.height() > 120 and all(c.width() >= 99 for c in win.panels.fx_cols),
+   f"stems pad in the Effects panel ({pad.width()}x{pad.height()}), effect columns not squeezed")
+def pad_click(chan, key, button=Qt.MouseButton.LeftButton, double=False):
+    rect = pad.deck_rects()[chan][0] if key is None else pad.deck_rects()[chan][1][key]
+    pt = QPointF(rect.center())
+    kind = QEvent.Type.MouseButtonDblClick if double else QEvent.Type.MouseButtonPress
+    ev = QMouseEvent(kind, pt, pad.mapToGlobal(pt), button, button, Qt.KeyboardModifier.NoModifier)
+    (pad.mouseDoubleClickEvent if double else pad.mousePressEvent)(ev)
+heads = pad.deck_rects()
+ok(all(r_.bottom() < pad.height() for _, b in heads.values() for r_ in b.values()), "all stem buttons inside the pad")
+pad_click(1, "drums")
 ok(not d1.stem_on["drums"], "click on BAT mutes the drums of deck A")
-click(rb.center().x(), rb.center().y())
+pad_click(1, "drums")
 ok(d1.stem_on["drums"], "click again: drums back")
+pad_click(2, "vocals", Qt.MouseButton.RightButton)
+ok([d2.stem_on[k] for k in STEM_KEYS] == [False, False, False, True], "right-click on VOZ of deck B: vocals solo")
+pad_click(2, None, double=True)
+ok(all(d2.stem_on.values()), "double-click on the B header: all parts back")
+pad.tick(); pad.grab()
 win.execute_action("stem_acapella", "left")
 ok([d1.stem_on[k] for k in STEM_KEYS] == [False, False, False, True], "shortcut action: acapella")
 win.execute_action("stem_instrumental", "left")

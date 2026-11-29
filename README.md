@@ -40,13 +40,15 @@ py -3.12 -m venv .venv-export
 
 ## Ondas y stems
 
-- **Ondas** (Opciones → *Ondas: Modernas/Clásicas*): un carril por plato (A arriba, B abajo) a la
-  misma escala de tiempo real, así que con los platos sincronizados las líneas de beat
-  coinciden en vertical. Colores por banda: graves azul, medios ámbar, agudos blanco. Rejilla
-  de beats (compases más marcados), cue en amarillo, loop en verde, y entre los carriles una
-  barra de fase: verde = en fase, amarillo/rojo = desfasado. La rueda del ratón hace zoom.
-- **Stems** (VOZ / BAT / BAJ / RES a la izquierda de cada carril, o atajos de teclado
-  *Stems*): al cargar una canción hay stems rápidos por EQ en un par de segundos; después
+- **Ondas** (Opciones → *Ondas: Modernas/Clásicas*): una sola fila con los dos platos
+  superpuestos a la misma escala de tiempo real: A en azul, B en naranja, y donde coinciden
+  (bombos a la vez) se ve blanco. La rejilla de beats de A va en la mitad de arriba y la de B
+  en la de abajo; sincronizados, forman una sola línea. Cue en amarillo, loop en verde, y
+  debajo una barra de fase: verde = en fase, amarillo/rojo = desfasado. La rueda del ratón
+  hace zoom; arrastrar en la mitad de arriba hace scratch en A, en la de abajo en B.
+- **Stems** (pestaña Efectos, columna *STEMS* entre los efectos de A y B: VOZ / BAT / BAJ /
+  RES por plato; clic quita/pone, clic derecho = solo esa parte, doble clic en A/B = todas; o
+  atajos de teclado *Stems*): al cargar una canción hay stems rápidos por EQ en un par de segundos; después
   Demucs separa los reales en segundo plano (el porcentaje sale junto al BPM) y cambian solos
   a **IA**. Quedan en caché en `%APPDATA%\AITOMIX\stems` (máx. 3 GB). Opciones → *Stems IA*:
   Activo (GPU con DirectML, o CPU si no hay) / Solo CPU / Inactivo. Demucs corre en un

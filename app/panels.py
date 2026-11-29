@@ -573,6 +573,10 @@ _EXTRA_STRINGS = {
     "StemDrums": {"Español": "BAT", "English": "DRM", "Français": "BAT", "German": "DRM"},
     "StemBass": {"Español": "BAJ", "English": "BAS", "Français": "BAS", "German": "BASS"},
     "StemOther": {"Español": "RES", "English": "OTH", "Français": "AUT", "German": "REST"},
+    "StemTip": {"Español": "Clic: quitar/poner esta parte · Clic derecho: solo esta parte · Doble clic en A/B: todas",
+                "English": "Click: mute/unmute this part · Right-click: solo this part · Double-click A/B: all parts",
+                "Français": "Clic : couper/remettre · Clic droit : solo · Double-clic sur A/B : toutes",
+                "German": "Klick: Teil stumm/an · Rechtsklick: nur dieser Teil · Doppelklick auf A/B: alle"},
 }
 
 
@@ -1485,6 +1489,156 @@ class EffectColumnWidget(QWidget):
         self.gear_lbl.setPixmap(self.sheet.gear_tile(self.active, self.frame))
 
 
+# ---------- Stems pad (Effects panel, between the deck A and deck B effects) ----------
+
+STEM_PAD = [("vocals", "VOZ", "#38D39F"), ("drums", "BAT", "#FF9F1C"),
+            ("bass", "BAJ", "#4D8DFF"), ("other", "RES", "#C77DFF")]
+STEM_DECK_COLORS = {1: "#4D8DFF", 2: "#FF9F1C"}
+
+
+class StemPadWidget(QWidget):
+    """Stem mutes for both decks: per deck a header (A/B + EQ / IA / % status) and a 2 x 2
+    grid VOZ BAT / BAJ RES. Click toggles a part, right-click solos it, double-click on
+    the A/B header turns all parts back on."""
+
+    PAD_W = 84
+
+    def __init__(self, engine, parent=None):
+        super().__init__(parent)
+        self.engine = engine
+        self.labels = {k: lbl for k, lbl, _ in STEM_PAD}
+        self.status_text = {"eq": "EQ", "ai": "IA"}
+        self._state = None
+        self.setObjectName("stemPad")
+        self.setStyleSheet("QWidget#stemPad { border: 1px solid #535393; background: transparent; }")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setFixedWidth(self.PAD_W)
+        self.setMouseTracking(True)
+
+    def set_labels(self, labels: dict, tooltip: str = ""):
+        self.labels.update(labels)
+        if tooltip:
+            self.setToolTip(tooltip)
+        self.update()
+
+    # ---------- geometry ----------
+    def deck_rects(self) -> dict[int, tuple]:
+        """chan -> (header rect, {stem key: button rect})."""
+        from PySide6.QtCore import QRect
+        m = 5
+        title_h = 15
+        inner_w = self.width() - 2 * m
+        block_h = (self.height() - title_h - 2 * m) // 2
+        out = {}
+        for i, chan in enumerate((1, 2)):
+            y = title_h + m + i * block_h
+            head = QRect(m, y, inner_w, 16)
+            bw = (inner_w - 4) // 2
+            bh = max(14, min(30, (block_h - 16 - 10) // 2))
+            btns = {}
+            for j, (key, _, _) in enumerate(STEM_PAD):
+                btns[key] = QRect(m + (j % 2) * (bw + 4), y + 19 + (j // 2) * (bh + 4), bw, bh)
+            out[chan] = (head, btns)
+        return out
+
+    def hit(self, x: int, y: int):
+        for chan, (head, btns) in self.deck_rects().items():
+            if head.contains(x, y):
+                return chan, None
+            for key, rect in btns.items():
+                if rect.contains(x, y):
+                    return chan, key
+        return None
+
+    # ---------- interaction ----------
+    def mousePressEvent(self, event):
+        h = self.hit(int(event.position().x()), int(event.position().y()))
+        if not h or h[1] is None:
+            return
+        chan, key = h
+        d = self.engine.decks[chan]
+        if event.button() == Qt.MouseButton.RightButton:
+            for k in d.stem_on:
+                d.set_stem(k, k == key)
+        elif event.button() == Qt.MouseButton.LeftButton:
+            d.toggle_stem(key)
+        self.tick()
+
+    def mouseDoubleClickEvent(self, event):
+        h = self.hit(int(event.position().x()), int(event.position().y()))
+        if h and h[1] is None:
+            d = self.engine.decks[h[0]]
+            for k in d.stem_on:
+                d.set_stem(k, True)
+            self.tick()
+        elif h:
+            self.mousePressEvent(event)
+
+    def tick(self):
+        state = tuple((d.stems is not None, d.stem_source, round(d.stem_progress, 2), tuple(d.stem_on.values()))
+                      for d in (self.engine.decks[1], self.engine.decks[2]))
+        if state != self._state:
+            self._state = state
+            self.update()
+
+    # ---------- painting ----------
+    def paintEvent(self, event):
+        from PySide6.QtCore import QRectF
+        from PySide6.QtGui import QFont, QPen
+        from PySide6.QtWidgets import QStyle, QStyleOption
+        p = QPainter(self)
+        opt = QStyleOption()
+        opt.initFrom(self)
+        self.style().drawPrimitive(QStyle.PrimitiveElement.PE_Widget, opt, p, self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        f = QFont("Segoe UI")
+        f.setPixelSize(10)
+        f.setBold(True)
+        p.setFont(f)
+        p.setPen(QColor("#F0F0FF"))
+        p.drawText(self.rect().adjusted(0, 3, 0, 0), Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop, "STEMS")
+        for chan, (head, btns) in self.deck_rects().items():
+            d = self.engine.decks[chan]
+            col = QColor(STEM_DECK_COLORS[chan])
+            f.setPixelSize(11)
+            f.setBold(True)
+            p.setFont(f)
+            p.setPen(col)
+            p.drawText(head, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, "A" if chan == 1 else "B")
+            if d.samples is not None:
+                if d.stem_progress >= 0:
+                    st, stc = f"IA {int(d.stem_progress * 100)}%", QColor("#FFD400")
+                elif d.stem_source:
+                    st = self.status_text.get(d.stem_source, "")
+                    stc = QColor("#38D39F") if d.stem_source == "ai" else QColor(170, 170, 180)
+                else:
+                    st, stc = "…", QColor(170, 170, 180)
+                f.setPixelSize(9)
+                p.setFont(f)
+                p.setPen(stc)
+                p.drawText(head, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, st)
+            f.setPixelSize(10)
+            p.setFont(f)
+            ready = d.stems is not None
+            for key, rect in btns.items():
+                colour = QColor(next(c for k, _, c in STEM_PAD if k == key))
+                rf = QRectF(rect).adjusted(0.5, 0.5, -0.5, -0.5)
+                if d.stem_on[key]:
+                    bg = QColor(colour)
+                    bg.setAlpha(235 if ready else 90)
+                    p.setBrush(bg)
+                    p.setPen(Qt.PenStyle.NoPen)
+                    p.drawRoundedRect(rf, 4, 4)
+                    p.setPen(QColor(10, 10, 14))
+                else:
+                    p.setBrush(QColor(20, 20, 28, 200))
+                    p.setPen(QPen(colour, 1))
+                    p.drawRoundedRect(rf, 4, 4)
+                    p.setPen(QColor(colour.red(), colour.green(), colour.blue(), 210))
+                p.drawText(rect, Qt.AlignmentFlag.AlignCenter, self.labels.get(key, key[:3].upper()))
+        p.end()
+
+
 # ---------- Main 6-Panel Container ----------
 
 class AtomixBrowserPanels(QStackedWidget):
@@ -2211,11 +2365,10 @@ class AtomixBrowserPanels(QStackedWidget):
                 lay.addWidget(col, 1)
 
         make_deck_slots(1)
-        # Center spacer column matching Screenshot 4
-        spacer = QWidget()
-        spacer.setFixedWidth(48)
-        spacer.setStyleSheet("border: 1px solid #535393; background: transparent;")
-        lay.addWidget(spacer)
+        # Center column (empty in the original): stem mutes for both decks
+        self.stem_pad = StemPadWidget(self.engine)
+        self.stem_pad.setToolTip(extra_string(self.lang, "StemTip"))
+        lay.addWidget(self.stem_pad)
         make_deck_slots(2)
 
         self.addWidget(w)
@@ -2649,6 +2802,7 @@ class AtomixBrowserPanels(QStackedWidget):
     def _on_tick(self):
         for col in self.fx_cols:
             col.tick()
+        self.stem_pad.tick()
         for i, strip in enumerate(self.sample_strips):
             strip.vu.setLevel(self.engine.sample_levels[i])
         e = self.engine
