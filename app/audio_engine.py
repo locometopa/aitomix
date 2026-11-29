@@ -456,6 +456,11 @@ class Deck:
         self.cue_pos = 0.0
         self.hotcues: list[float | None] = [None] * 4   # controller pads (HOT CUE mode)
         self.saved_loop: tuple | None = None
+        self.quantize = True             # hot cues / loops / cue land on the beat grid
+        self.key_shift = 0               # semitones (Rubber Band pitch shift, tempo unchanged)
+        self._rb_pitch = 0
+        self.detected_bpm = 0.0          # what the analysis found (beatgrid "Restaurar")
+        self.detected_first_beat = 0.0
         self.key = ""                    # Camelot code ("8A"), see keydetect.py
         self.key_name = ""               # "Am"
         self.playing = False
@@ -570,15 +575,73 @@ class Deck:
     def set_stem(self, key: str, on: bool):
         self.stem_on[key] = bool(on)
 
+    # ---------- beat grid / quantize ----------
+    def beat_frames(self) -> float:
+        return (60.0 / max(self.bpm, 40.0)) * SAMPLE_RATE
+
+    def snap(self, pos: float, how: str = "nearest") -> float:
+        """Position on the beat grid (quantize off or no BPM: unchanged)."""
+        if not self.quantize or self.bpm <= 0 or self.samples is None:
+            return pos
+        fb, bl = self.first_beat_sec * SAMPLE_RATE, self.beat_frames()
+        k = (pos - fb) / bl
+        k = math.floor(k) if how == "floor" else round(k)
+        return float(min(max(fb + k * bl, 0.0), len(self.samples) - 1))
+
+    def set_cue_here(self):
+        self.cue_pos = self.snap(self.pos)
+
     def hotcue(self, i: int):
-        """Hot cue i (0-3): sets it at the current position the first time, then jumps to it."""
+        """Hot cue i (0-3): sets it the first time, then jumps to it. With quantize it is set
+        on the nearest beat and, while playing, the jump keeps the beat phase (no drift)."""
         with self.lock:
             if self.samples is None or not 0 <= i < len(self.hotcues):
                 return
             if self.hotcues[i] is None:
-                self.hotcues[i] = float(self.pos)
+                self.hotcues[i] = self.snap(float(self.pos))
+            elif self.quantize and self.playing and self.bpm > 0:
+                bl = self.beat_frames()
+                frac = ((self.pos - self.first_beat_sec * SAMPLE_RATE) / bl) % 1.0
+                hc = float(self.hotcues[i])
+                hfrac = ((hc - self.first_beat_sec * SAMPLE_RATE) / bl) % 1.0
+                self.pos = float(min(hc + (frac - hfrac) * bl, len(self.samples) - 1))
             else:
                 self.pos = float(self.hotcues[i])
+
+    def grid_nudge(self, ms: float):
+        self.first_beat_sec += ms / 1000.0
+
+    def grid_set_bpm(self, bpm: float):
+        """New BPM, keeping the beat under the playhead where it is."""
+        if bpm <= 0:
+            return
+        p = self.position_sec()
+        old = 60.0 / max(self.bpm, 1e-6)
+        k = round((p - self.first_beat_sec) / old) if self.bpm > 0 else 0
+        anchor = self.first_beat_sec + k * old
+        self.bpm = float(min(max(bpm, 30.0), 300.0))
+        new = 60.0 / self.bpm
+        self.first_beat_sec = anchor - math.floor(anchor / new) * new
+
+    def grid_beat_here(self):
+        """The playhead is on a beat: the grid moves so a beat line falls exactly here."""
+        if self.bpm <= 0:
+            return
+        bl = 60.0 / self.bpm
+        p = self.position_sec()
+        self.first_beat_sec = p - math.floor(p / bl) * bl
+
+    def grid_reset(self):
+        if self.detected_bpm > 0:
+            self.bpm, self.first_beat_sec = self.detected_bpm, self.detected_first_beat
+
+    def effective_key(self) -> str:
+        """Camelot key after the key shift (each semitone = 7 steps round the wheel)."""
+        from keydetect import parse
+        p = parse(self.key)
+        if p is None or not self.key_shift:
+            return self.key
+        return f"{(p[0] - 1 + 7 * self.key_shift) % 12 + 1}{p[1]}"
 
     def clear_hotcue(self, i: int):
         if 0 <= i < len(self.hotcues):
@@ -651,6 +714,8 @@ class Deck:
             self.error_msg = ""
             self.bpm = bpm
             self.first_beat_sec = first_beat
+            self.detected_bpm, self.detected_first_beat = bpm, first_beat
+            self.key_shift = 0
             self.auto_gain = ag
             self.pos = 0.0
             self.cue_pos = 0.0
@@ -707,8 +772,8 @@ class Deck:
                 return
             beat_samples = (60.0 / max(self.bpm, 40.0)) * SAMPLE_RATE
             self.loop_beats = beats
-            self.loop_start = self.pos
-            self.loop_end = min(len(self.samples) - 1, self.pos + beats * beat_samples)
+            self.loop_start = self.snap(self.pos, "floor")       # quantize: starts on the last beat
+            self.loop_end = min(len(self.samples) - 1, self.loop_start + beats * beat_samples)
             self.saved_loop = (self.loop_start / SAMPLE_RATE, beats)
 
     def reloop(self):
@@ -888,12 +953,17 @@ class Deck:
         if not self._rb_active or abs(self.pos - self._rb_expected_pos) > 1.0:
             st.reset()
             st.time_ratio = 1.0 / rate
+            st.pitch_scale = 2.0 ** (self.key_shift / 12.0)
+            self._rb_pitch = self.key_shift
             pad = st.get_preferred_start_pad()
             if pad > 0:
                 st.process(np.zeros((2, pad), dtype=np.float32))
             self._rb_skip = st.get_start_delay()
             self._rb_active = True
         st.time_ratio = 1.0 / max(rate, 0.25)
+        if self._rb_pitch != self.key_shift:
+            st.pitch_scale = 2.0 ** (self.key_shift / 12.0)
+            self._rb_pitch = self.key_shift
 
         ended = False
         while st.available() < frames + self._rb_skip:
@@ -939,7 +1009,7 @@ class Deck:
                 rate = normal_rate
 
             use_stretch = (
-                master_tempo and not self.scratching
+                (master_tempo or self.key_shift != 0) and not self.scratching
                 and not self.fx_brake and self.fx_brake_speed >= 0.999
                 and self.pos >= 0.0                 # before the song's start: plain silence
             )

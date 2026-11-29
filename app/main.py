@@ -44,6 +44,7 @@ NUDGE_BEND = 0.02        # arrow keys while playing: +-2 % speed while held (fin
 NUDGE_STEP_SEC = 0.010   # arrow keys while paused: 10 ms per press / key repeat
 JOG_REV_SEC = 1.8        # a skin jog wheel: one turn = 1.8 s of song (a 33 rpm record)
 PAD_MODES = ("hotcue", "loop", "sample", "effect")
+GRID_ACTIONS = ("grid_left", "grid_right", "bpm_up", "bpm_down", "bpm_double", "bpm_half", "grid_here", "grid_reset")
 PAD_LOOP_BEATS = (1, 2, 4, 8)
 INSTANCE_SERVER = f"AtomixMP3Replica-{os.environ.get('USERNAME', 'user')}"
 
@@ -124,6 +125,7 @@ class AtomixMP3Window(QWidget):
         self._drag_rhythm_x = 0
         self._wave_grab = None   # (chan, start pos, start x, saved scratch_hold) while dragging the waveform
         self._jog_grab = None    # (chan, last angle, centre, saved scratch_hold) while turning a skin jog
+        self._grid_grab = None   # (chan, first beat at start, start x) while Ctrl-dragging the beat grid
         self._last_scratch_move = 0.0
         self._bend_slider: SliderSpec | None = None
         self._bend_restore = 0.0
@@ -188,6 +190,69 @@ class AtomixMP3Window(QWidget):
         # Global keyboard shortcuts (see eventFilter)
         QApplication.instance().installEventFilter(self)
 
+    def _grid_action(self, d, action: str):
+        """Beatgrid editing; the new grid is kept in the song memory and the list BPM."""
+        if action == "grid_left":
+            d.grid_nudge(-5)
+        elif action == "grid_right":
+            d.grid_nudge(5)
+        elif action == "bpm_up":
+            d.grid_set_bpm(d.bpm + 0.05)
+        elif action == "bpm_down":
+            d.grid_set_bpm(d.bpm - 0.05)
+        elif action == "bpm_double":
+            d.grid_set_bpm(d.bpm * 2)
+        elif action == "bpm_half":
+            d.grid_set_bpm(d.bpm / 2)
+        elif action == "grid_here":
+            d.grid_beat_here()
+        elif action == "grid_reset":
+            d.grid_reset()
+        if d.path and not is_stream_path(d.path):
+            self.panels.bpm.set(d.path, d.bpm, manual=action != "grid_reset")
+        self.trackdb.remember(d)
+
+    def _key_match_shift(self, chan: int) -> int:
+        """Fewest semitones that make this deck's key mix with the other deck's (0 if none needed)."""
+        from keydetect import compatible
+        d, o = self.engine.decks[chan], self.engine.decks[2 if chan == 1 else 1]
+        target = o.effective_key()
+        if not d.key or not target:
+            return d.key_shift
+        saved = d.key_shift
+        for s in sorted(range(-6, 7), key=lambda x: (abs(x), x)):
+            d.key_shift = s
+            if compatible(d.effective_key(), target):
+                d.key_shift = saved
+                return s
+        d.key_shift = saved
+        return saved
+
+    def wave_menu(self, chan: int, global_pos):
+        """Right-click on a deck's half of the waveform: beatgrid and key."""
+        from PySide6.QtWidgets import QMenu
+        d = self.engine.decks[chan]
+        if d.samples is None:
+            return
+        target = "left" if chan == 1 else "right"
+        L = self.lang
+        menu = QMenu(self)
+        items = [("grid_here", "GridHere"), ("grid_left", "GridLeft"), ("grid_right", "GridRight"), None,
+                 ("bpm_up", "BpmUp"), ("bpm_down", "BpmDown"), ("bpm_double", "BpmDouble"), ("bpm_half", "BpmHalf"),
+                 ("grid_reset", "GridReset"), None,
+                 ("key_up", "KeyUp"), ("key_down", "KeyDown"), ("key_match", "KeyMatch"), ("key_reset", "KeyReset")]
+        acts = {}
+        for it in items:
+            if it is None:
+                menu.addSeparator()
+                continue
+            a = menu.addAction(extra_string(L, it[1]))
+            acts[a] = it[0]
+        act = menu.exec(global_pos)
+        if act in acts:
+            self.execute_action(acts[act], target)
+            self.update()
+
     def _pad(self, chan: int, i: int):
         """One of the 4 pads of a deck, by the deck's pad mode (like the controller's PAD MODE)."""
         d = self.engine.decks[chan]
@@ -228,7 +293,7 @@ class AtomixMP3Window(QWidget):
             d = d1 if e.crossfader < 0.5 else d2
         else:
             d = e.decks[self.active_deck]
-        return d.key if d.samples is not None else ""
+        return d.effective_key() if d.samples is not None else ""
 
     def _on_frame(self):
         # Stop scratching when the mouse is held still on the rhythm display
@@ -434,6 +499,7 @@ class AtomixMP3Window(QWidget):
             self.stems._sep = None  # recreated with the new provider on the next separation
         stems_eq = self.panels.opt_eq_mode == "stems"
         for d in self.engine.decks.values():
+            d.quantize = self.panels.opt_quantize
             if d.eq_stems != stems_eq:
                 d.eq_stems = stems_eq
                 d._eq_dirty = True
@@ -951,7 +1017,7 @@ class AtomixMP3Window(QWidget):
                 "%end": _fmt_mmss(dur),
                 "%bpm": f"{d.bpm:.1f}" if d.samples is not None else "---",
                 "%Lbpm": f"{eff_bpm:.1f}" if d.samples is not None else "---",
-                "%key": d.key or "--",
+                "%key": (d.effective_key() + (f"{d.key_shift:+d}" if d.key_shift else "")) if d.key else "--",
                 "%keyname": d.key_name or "",
                 "%pitch": f"{pitch_pct:+.1f}%",
                 "%level": f"{int(d.level * 100)}%",
@@ -1045,6 +1111,12 @@ class AtomixMP3Window(QWidget):
         if self._drag_window_pos is not None:
             self.move(event.globalPosition().toPoint() - self._drag_window_pos)
             return
+        if self._grid_grab is not None:
+            chan, fb0, x0 = self._grid_grab
+            d = self.engine.decks[chan]
+            d.first_beat_sec = fb0 + (pt.x() - x0) * self.wave_view.sec_per_px(self.skin.rhythm, d)
+            self.update()
+            return
         if self._jog_grab is not None:
             chan, a0, (cx, cy), hold = self._jog_grab
             d = self.engine.decks[chan]
@@ -1095,6 +1167,14 @@ class AtomixMP3Window(QWidget):
 
     def mousePressEvent(self, event: QMouseEvent):
         pt = event.position().toPoint()
+
+        # Right-click on the waveform: beatgrid / key menu of that deck
+        r_ = self.skin.rhythm
+        if (event.button() == Qt.MouseButton.RightButton and self.waveform_style == "modern"
+                and self.wave_view.in_wave(r_, pt.x(), pt.y())):
+            lanes = self.wave_view.lanes(r_)
+            self.wave_menu(1 if pt.y() < lanes[2].y() else 2, event.globalPosition().toPoint())
+            return
 
         # Right-click actions (EQ cut, auto-gain, momentary "bend")
         if event.button() == Qt.MouseButton.RightButton:
@@ -1171,6 +1251,10 @@ class AtomixMP3Window(QWidget):
                 d = self.engine.decks[chan]
                 if self.panels.opt_scratch == "Disabled" or d.samples is None:
                     return
+                if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
+                    # Ctrl + drag: move the beat grid instead of the song
+                    self._grid_grab = (chan, d.first_beat_sec, pt.x())
+                    return
                 # grab the waveform: the deck holds still while dragged, then carries on
                 self._wave_grab = (chan, d.pos, pt.x(), d.scratch_hold)
                 d.scratch_hold = True          # hold still while grabbed, even when playing
@@ -1243,6 +1327,12 @@ class AtomixMP3Window(QWidget):
             self.update()
             return
         self._drag_window_pos = None
+        if self._grid_grab is not None:
+            d = self.engine.decks[self._grid_grab[0]]
+            self._grid_grab = None
+            if d.path and not is_stream_path(d.path):
+                self.panels.bpm.set(d.path, d.bpm, manual=True)
+            self.trackdb.remember(d)
         if self._jog_grab is not None:
             d = self.engine.decks[self._jog_grab[0]]
             d.scratching = False
@@ -1312,7 +1402,7 @@ class AtomixMP3Window(QWidget):
                         d.playing = False
                         d.pos = d.cue_pos
                     else:
-                        d.cue_pos = d.pos
+                        d.set_cue_here()
             elif act == "magic":
                 # left click: BPM + beat phase, and a paused deck starts right on the beat
                 self.engine.magic_sync(b.chan, align=True, start=True)
@@ -1487,9 +1577,9 @@ class AtomixMP3Window(QWidget):
                     d.playing = False
                     d.pos = d.cue_pos
                 else:
-                    d.cue_pos = d.pos
+                    d.set_cue_here()
         elif action == "set_cue":
-            d.cue_pos = d.pos
+            d.set_cue_here()
         elif action == "goto_cue":
             with d.lock:
                 d.pos = d.cue_pos
@@ -1511,6 +1601,15 @@ class AtomixMP3Window(QWidget):
             d.clear_hotcue(int(action[-1]) - 1)
         elif action == "reloop":
             d.reloop()
+        elif action in GRID_ACTIONS and d.samples is not None:
+            self._grid_action(d, action)
+        elif action in ("key_up", "key_down", "key_reset", "key_match") and d.samples is not None:
+            if action == "key_match":
+                d.key_shift = self._key_match_shift(chan)
+            else:
+                d.key_shift = 0 if action == "key_reset" else int(max(-6, min(6, d.key_shift + (1 if action == "key_up" else -1))))
+        elif action == "quantize_toggle":
+            self.panels._cyc_quantize()
         elif action in ("pad1", "pad2", "pad3", "pad4"):
             self._pad(chan, int(action[-1]) - 1)
         elif action.startswith("padmode_") and action[8:] in PAD_MODES:

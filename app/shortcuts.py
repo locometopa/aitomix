@@ -55,6 +55,19 @@ _ACTIONS = [
     *[(f"hotcue{i}", "Play", f"Hot cue {i}", f"Hot cue {i}", True, False) for i in range(1, 5)],
     *[(f"hotcue_clear{i}", "Play", f"Borrar hot cue {i}", f"Delete hot cue {i}", True, False) for i in range(1, 5)],
     ("reloop", "Loop", "Reloop (último loop de la canción)", "Reloop (song's last loop)", True, False),
+    ("quantize_toggle", "Loop", "Quantize sí/no", "Quantize on/off", False, False),
+    ("grid_here", "Grid", "Rejilla: fijar un beat aquí", "Grid: a beat here", True, False),
+    ("grid_left", "Grid", "Rejilla: mover 5 ms a la izquierda", "Grid: 5 ms left", True, False),
+    ("grid_right", "Grid", "Rejilla: mover 5 ms a la derecha", "Grid: 5 ms right", True, False),
+    ("bpm_up", "Grid", "BPM +0,05", "BPM +0.05", True, False),
+    ("bpm_down", "Grid", "BPM -0,05", "BPM -0.05", True, False),
+    ("bpm_double", "Grid", "BPM ×2", "BPM ×2", True, False),
+    ("bpm_half", "Grid", "BPM ÷2", "BPM ÷2", True, False),
+    ("grid_reset", "Grid", "Rejilla: volver a la detectada", "Grid: back to detected", True, False),
+    ("key_up", "Grid", "Tono +1 semitono", "Key +1 semitone", True, False),
+    ("key_down", "Grid", "Tono -1 semitono", "Key -1 semitone", True, False),
+    ("key_match", "Grid", "Igualar tono con el otro plato", "Match key to the other deck", True, False),
+    ("key_reset", "Grid", "Tono original", "Original key", True, False),
     *[(f"pad{i}", "Deck", f"Pad {i} (según el modo)", f"Pad {i} (by pad mode)", True, False) for i in range(1, 5)],
     *[(f"padmode_{m}", "Deck", f"Modo de pads: {t}", f"Pad mode: {t}", True, False)
       for m, t in (("hotcue", "Hot Cue"), ("loop", "Loop"), ("sample", "Sample"), ("effect", "Effect"))],
@@ -108,7 +121,7 @@ ACTIONS = {a[0]: a for a in _ACTIONS}
 CATEGORY_LABELS = {
     "Play": ("Reproducción", "Playback"), "Pitch": ("Pitch", "Pitch"), "Loop": ("Loops", "Loops"),
     "FX": ("Efectos", "Effects"), "EQ": ("Ecualizador", "Equalizer"), "Stems": ("Stems", "Stems"),
-    "Mix": ("Mezcla", "Mixing"),
+    "Mix": ("Mezcla", "Mixing"), "Grid": ("Rejilla y tono", "Beatgrid and key"),
     "Deck": ("Platos", "Decks"), "Browser": ("Navegador", "Browser"), "Samples": ("Samples", "Samples"),
     "Record": ("Grabación", "Recording"), "Window": ("Ventana", "Window"),
 }

@@ -1,0 +1,113 @@
+"""Quantize, beatgrid editing, key shift; party sounds; filter knob; visuals; requests; backup; manual."""
+import os, sys, tempfile, time, wave
+os.environ["APPDATA"] = os.environ.get("AITOMIX_TEST_APPDATA") or tempfile.mkdtemp(prefix="aitomix_test_")
+sys.path.insert(0, os.path.join(os.getcwd(), "app")); os.environ["QT_QPA_PLATFORM"] = "offscreen"
+import numpy as np
+from PySide6.QtWidgets import QApplication
+from PySide6.QtCore import QSettings, Qt, QPointF, QEvent
+from PySide6.QtGui import QMouseEvent
+app = QApplication(sys.argv)
+import main
+main.SETTINGS_ORG = "AtomixMP3ReplicaTest"
+main.INSTANCE_SERVER = "AITOMIX-test-instance"
+QSettings(main.SETTINGS_ORG, main.SETTINGS_APP).clear()
+from audio_engine import Deck, SAMPLE_RATE as SR
+ok = lambda c, m: print(("PASS " if c else "FAIL ") + m, flush=True)
+
+ASSETS = os.path.abspath("assets")
+SONGS = sorted(os.path.join(ASSETS, "Sample Songs", f) for f in os.listdir(os.path.join(ASSETS, "Sample Songs")))
+
+def pump(sec, until=None):
+    t = time.time()
+    while time.time() - t < sec:
+        app.processEvents(); time.sleep(0.01)
+        if until and until():
+            return True
+    return bool(until and until())
+
+def f0(x, lo=40, hi=4000):
+    sp = np.abs(np.fft.rfft(x[:, 0] * np.hanning(len(x)))); fr = np.fft.rfftfreq(len(x), 1 / SR)
+    band = (fr > lo) & (fr < hi)
+    return fr[band][np.argmax(sp[band])]
+
+win = main.AtomixMP3Window(ASSETS); win.show()
+win.panels.opt_ai_stems = "off"; win._apply_stem_options()
+e = win.engine; d1, d2 = e.decks[1], e.decks[2]
+win.load_track_to_deck(SONGS[0], 1); win.load_track_to_deck(SONGS[1], 2)
+P = win.panels
+
+# ---------- quantize ----------
+ok(P.opt_quantize and d1.quantize, "Quantize on by default")
+bl = d1.beat_frames(); fb = d1.first_beat_sec * SR
+on_beat = lambda p: abs(((p - fb) / bl) - round((p - fb) / bl)) < 1e-6
+d1.hotcues = [None] * 4; d1.playing = False
+d1.pos = fb + bl * 10 + bl * 0.3; d1.hotcue(0)
+ok(on_beat(d1.hotcues[0]) and abs(d1.hotcues[0] - (fb + bl * 10)) < 1, "hot cue set off-beat lands on the nearest beat")
+d1.playing = True; d1.pos = fb + bl * 30 + bl * 0.4
+d1.hotcue(0)
+ok(abs(d1.pos - (fb + bl * 10 + bl * 0.4)) < 1, "jumping to a hot cue while playing keeps the beat phase")
+d1.playing = False
+d1.pos = fb + bl * 20 + bl * 0.7; d1.set_loop(4)
+ok(on_beat(d1.loop_start) and d1.loop_start <= d1.pos, "a loop starts on the last beat")
+d1.loop_beats = 0
+d1.pos = fb + bl * 5 + bl * 0.2; win.execute_action("set_cue", "left")
+ok(on_beat(d1.cue_pos), "the cue point snaps to the beat")
+P._cyc_quantize(); win._apply_stem_options()
+d1.pos = fb + bl * 5 + bl * 0.2; d1.set_cue_here()
+ok(not d1.quantize and not on_beat(d1.cue_pos), "Quantize off: exact position")
+P._cyc_quantize(); win._apply_stem_options()
+
+# ---------- beatgrid ----------
+b0, f0_ = d1.bpm, d1.first_beat_sec
+win.execute_action("bpm_double", "left"); ok(abs(d1.bpm - 2 * b0) < 1e-6, "BPM ×2")
+win.execute_action("bpm_half", "left"); ok(abs(d1.bpm - b0) < 1e-6, "BPM ÷2")
+win.execute_action("bpm_up", "left"); ok(abs(d1.bpm - (b0 + 0.05)) < 1e-6, "BPM +0.05")
+win.execute_action("grid_reset", "left"); ok(d1.bpm == d1.detected_bpm and d1.first_beat_sec == d1.detected_first_beat, "back to the detected grid")
+g_ = d1.first_beat_sec
+win.execute_action("grid_right", "left")
+ok(abs(d1.first_beat_sec - g_ - 0.005) < 1e-9, f"grid moved 5 ms ({(d1.first_beat_sec - g_) * 1000:.2f} ms; start {f0_:.4f} vs detected {d1.detected_first_beat:.4f})")
+d1.pos = SR * 12.345; win.execute_action("grid_here", "left")
+k = (12.345 - d1.first_beat_sec) / (60 / d1.bpm)
+ok(abs(k - round(k)) < 1e-6, "'Fijar un beat aquí': a beat line right at the playhead")
+ok(abs(P.bpm.get(SONGS[0]) - d1.bpm) < 0.01 and P.bpm.is_manual(SONGS[0]), "edited BPM shown in the list (kept as manual)")
+win.load_track_to_deck(SONGS[1], 1); win.load_track_to_deck(SONGS[0], 1)
+ok(abs(d1.first_beat_sec - (12.345 - round(k) * 60 / d1.bpm)) < 1e-4, "the edited grid comes back with the song")
+win.execute_action("grid_reset", "left")
+# Ctrl + drag on the waveform moves the grid, not the song
+r = win.skin.rhythm; y_a = r.y + 10; x0 = r.x + r.w // 2
+def wm(kind, x, mods=Qt.KeyboardModifier.NoModifier, btn=Qt.MouseButton.LeftButton):
+    ev = QMouseEvent(kind, QPointF(x, y_a), QPointF(x, y_a), btn if kind != QEvent.Type.MouseMove else Qt.MouseButton.NoButton,
+                     btn, mods)
+    {QEvent.Type.MouseButtonPress: win.mousePressEvent, QEvent.Type.MouseMove: win.mouseMoveEvent,
+     QEvent.Type.MouseButtonRelease: win.mouseReleaseEvent}[kind](ev)
+p0, g0 = d1.pos, d1.first_beat_sec
+wm(QEvent.Type.MouseButtonPress, x0, Qt.KeyboardModifier.ControlModifier)
+wm(QEvent.Type.MouseMove, x0 + 20, Qt.KeyboardModifier.ControlModifier)
+wm(QEvent.Type.MouseButtonRelease, x0 + 20, Qt.KeyboardModifier.ControlModifier)
+spp = win.wave_view.sec_per_px(r, d1)
+ok(d1.pos == p0 and abs(d1.first_beat_sec - g0 - 20 * spp) < 1e-6, f"Ctrl+drag moves the grid ({20 * spp * 1000:.0f} ms), not the song")
+win.execute_action("grid_reset", "left")
+
+# ---------- key shift ----------
+tmp = tempfile.mkdtemp(prefix="aitomix_tone_")
+tone = os.path.join(tmp, "Test - Tone 440.wav")
+t = np.arange(SR * 8) / SR
+x = (0.5 * np.sin(2 * np.pi * 440 * t)).astype(np.float32)
+with wave.open(tone, "wb") as w_:
+    w_.setnchannels(2); w_.setsampwidth(2); w_.setframerate(SR)
+    w_.writeframes((np.repeat(x[:, None], 2, 1) * 32767).astype(np.int16).tobytes())
+dk = Deck(1); dk.load(tone); dk.playing = True; dk.pos = SR * 1
+dk.key_shift = 12
+o = np.concatenate([dk.render(512, 0.08, True, False) for _ in range(120)])[SR // 2:]
+p_before = dk.pos
+ok(abs(f0(o) - 880) < 10, f"key +12 semitones: 440 Hz plays at {f0(o):.0f} Hz")
+ok(abs(p_before / SR - (1 + 120 * 512 / SR)) < 0.15, "…at the same speed")
+dk.key_shift = -5
+o = np.concatenate([dk.render(512, 0.08, True, False) for _ in range(120)])[SR // 2:]
+ok(abs(f0(o) - 440 * 2 ** (-5 / 12)) < 8, f"key -5: {f0(o):.0f} Hz")
+d1.key, d1.key_shift = "8A", 1
+ok(d1.effective_key() == "3A", "Camelot follows the shift (+1 semitone = 7 steps)")
+d1.key_shift = 0; d2.key, d2.key_shift = "10A", 0
+win.execute_action("key_match", "left")
+ok(d1.key_shift == 2 and d1.effective_key() == "10A", f"'Igualar tono': {d1.key_shift:+d} semitones -> {d1.effective_key()}")
+win.execute_action("key_reset", "left"); ok(d1.key_shift == 0, "original key")

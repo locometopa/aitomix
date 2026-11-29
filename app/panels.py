@@ -617,6 +617,24 @@ _EXTRA_STRINGS = {
     "StemDrums": {"Español": "BATERÍA", "English": "DRUMS", "Français": "BATTERIE", "German": "DRUMS"},
     "StemBass": {"Español": "BAJO", "English": "BASS", "Français": "BASSE", "German": "BASS"},
     "StemOther": {"Español": "MELODÍA", "English": "MELODY", "Français": "MÉLODIE", "German": "MELODIE"},
+    "OptQuantize": {"Español": "Quantize", "English": "Quantize", "Français": "Quantize", "German": "Quantisierung"},
+    "QuantizeTip": {"Español": "Hot cues, loops y cue caen siempre en el beat; los saltos mantienen el compás",
+                    "English": "Hot cues, loops and cue always land on the beat; jumps keep the phase",
+                    "Français": "Hot cues, boucles et cue sur le temps", "German": "Hot Cues, Loops und Cue auf dem Beat"},
+    "GridHere": {"Español": "Fijar un beat aquí", "English": "A beat here", "Français": "Un temps ici", "German": "Beat hier"},
+    "GridLeft": {"Español": "Mover rejilla ← 5 ms", "English": "Move grid ← 5 ms", "Français": "Grille ← 5 ms", "German": "Raster ← 5 ms"},
+    "GridRight": {"Español": "Mover rejilla → 5 ms", "English": "Move grid → 5 ms", "Français": "Grille → 5 ms", "German": "Raster → 5 ms"},
+    "BpmUp": {"Español": "BPM +0,05", "English": "BPM +0.05", "Français": "BPM +0,05", "German": "BPM +0,05"},
+    "BpmDown": {"Español": "BPM -0,05", "English": "BPM -0.05", "Français": "BPM -0,05", "German": "BPM -0,05"},
+    "BpmDouble": {"Español": "BPM ×2", "English": "BPM ×2", "Français": "BPM ×2", "German": "BPM ×2"},
+    "BpmHalf": {"Español": "BPM ÷2", "English": "BPM ÷2", "Français": "BPM ÷2", "German": "BPM ÷2"},
+    "GridReset": {"Español": "Volver a la rejilla detectada", "English": "Back to the detected grid",
+                  "Français": "Grille détectée", "German": "Erkanntes Raster"},
+    "KeyUp": {"Español": "Tono +1 semitono", "English": "Key +1 semitone", "Français": "Ton +1", "German": "Tonart +1"},
+    "KeyDown": {"Español": "Tono −1 semitono", "English": "Key −1 semitone", "Français": "Ton −1", "German": "Tonart −1"},
+    "KeyMatch": {"Español": "Igualar tono con el otro plato", "English": "Match key to the other deck",
+                 "Français": "Accorder à l'autre platine", "German": "Tonart ans andere Deck anpassen"},
+    "KeyReset": {"Español": "Tono original", "English": "Original key", "Français": "Ton d'origine", "German": "Originaltonart"},
     "OptAmStems": {"Español": "AutoMix con stems", "English": "AutoMix with stems",
                    "Français": "AutoMix avec stems", "German": "AutoMix mit Stems"},
     "OptEqMode": {"Español": "Modo EQ", "English": "EQ mode", "Français": "Mode EQ", "German": "EQ-Modus"},
@@ -1635,6 +1653,7 @@ class AtomixBrowserPanels(QStackedWidget):
         self.opt_youtube = False         # YouTube as a source in Buscar (off by default)
         self.opt_wave_size = "large"     # small / medium / large
         self.opt_eq_mode = "normal"      # normal (frequencies) / stems (knobs = song parts)
+        self.opt_quantize = True         # hot cues / loops / cue on the beat grid
         self.opt_wave_shape = "filled"   # filled / bars / outline / halves
         self.ai_device = lambda: ""      # set by the main window: GPU name / "CPU" used for AI stems
         self._search_source = "local"    # local / youtube (Buscar panel)
@@ -2825,6 +2844,8 @@ class AtomixBrowserPanels(QStackedWidget):
             ("charts", "Charts", "Charts ", onoff(lambda: self.opt_charts), self._cyc_charts, "Charts"),
             ("tooltips", "ToolTip", "Info-Burbujas ", onoff(lambda: self.opt_tooltips), self._cyc_tooltips, "ToolTip"),
             ("multi", "MultiInstance", "Multi Instancia ", onoff(lambda: self.opt_multi_instance), self._cyc_multi, "MultiInstance"),
+            ("quantize", None, "Quantize ", lambda: (None, ": " + extra_string(
+                self.lang, "StemsGpu" if self.opt_quantize else "StemsOff")), self._cyc_quantize, None),
             ("eq_mode", None, "Modo EQ ", lambda: (None, ": " + extra_string(
                 self.lang, "EqModeStems" if self.opt_eq_mode == "stems" else "EqModeNormal")), self._cyc_eq_mode, None),
             ("youtube", None, "YouTube ", lambda: (None, ": " + extra_string(
@@ -2911,7 +2932,8 @@ class AtomixBrowserPanels(QStackedWidget):
         row = self._opt_rows[key]
         extra_names = {"updates": "CheckUpdates", "waveform": "OptWaveform", "ai_stems": "OptAiStems",
                        "youtube": "OptYouTube", "midi": "OptMidi", "wave_size": "OptWaveSize",
-                       "wave_shape": "OptWaveShape", "eq_mode": "OptEqMode", "am_stems": "OptAmStems"}
+                       "wave_shape": "OptWaveShape", "eq_mode": "OptEqMode", "am_stems": "OptAmStems",
+                       "quantize": "OptQuantize"}
         name = self.lang.get("Options", name_key, name_def) if name_key else (
             extra_string(self.lang, extra_names[key]) if key in extra_names else name_def)
         row.setName(name.strip())
@@ -2921,6 +2943,8 @@ class AtomixBrowserPanels(QStackedWidget):
         row.setToolTip(self.lang.tooltip("Options", tt_key, "") if tt_key else "")
         if key == "eq_mode":
             row.setToolTip(extra_string(self.lang, "EqModeTip"))
+        if key == "quantize":
+            row.setToolTip(extra_string(self.lang, "QuantizeTip"))
         if key == "ai_stems" and self.opt_ai_stems != "off":
             dev = self.ai_device()
             row.setToolTip(extra_string(self.lang, "AiDeviceTip") % dev if dev
@@ -2961,6 +2985,12 @@ class AtomixBrowserPanels(QStackedWidget):
     def _cyc_am_stems(self):
         self.engine.automix_stems = not self.engine.automix_stems
         self.options_changed.emit()
+
+    def _cyc_quantize(self):
+        self.opt_quantize = not self.opt_quantize
+        self.options_changed.emit()
+        if "quantize" in getattr(self, "_opt_rows", {}):
+            self._refresh_option_row("quantize")
 
     def _cyc_eq_mode(self):
         self.opt_eq_mode = "normal" if self.opt_eq_mode == "stems" else "stems"
@@ -3022,7 +3052,7 @@ class AtomixBrowserPanels(QStackedWidget):
             "opt_charts": self.opt_charts, "opt_tooltips": self.opt_tooltips,
             "opt_waveform": self.opt_waveform, "opt_ai_stems": self.opt_ai_stems, "opt_youtube": self.opt_youtube,
             "opt_wave_size": self.opt_wave_size, "opt_wave_shape": self.opt_wave_shape,
-            "opt_eq_mode": self.opt_eq_mode, "automix_stems": e.automix_stems,
+            "opt_eq_mode": self.opt_eq_mode, "automix_stems": e.automix_stems, "opt_quantize": self.opt_quantize,
             "opt_multi_instance": self.opt_multi_instance,
             "master_tempo": e.master_tempo, "pitch_range": e.pitch_range,
             "crossfader_mode": e.crossfader_mode, "eq_enabled": e.eq_enabled,
@@ -3051,6 +3081,8 @@ class AtomixBrowserPanels(QStackedWidget):
         if isinstance(s.get("opt_youtube"), bool):
             self.opt_youtube = s["opt_youtube"]
             self._apply_youtube_option()
+        if isinstance(s.get("opt_quantize"), bool):
+            self.opt_quantize = s["opt_quantize"]
         for k in ("opt_charts", "opt_tooltips", "opt_multi_instance"):
             if isinstance(s.get(k), bool):
                 setattr(self, k, s[k])
