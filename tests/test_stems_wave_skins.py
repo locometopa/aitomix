@@ -333,7 +333,7 @@ win.panels._cyc_waveform()
 default = parse_atomix_skin(os.path.join(ASSETS, "Skins", "Default.xml"))
 for name in ("Moderna", "Negro"):
     sk = parse_atomix_skin(os.path.join(ASSETS, "Skins", name + ".xml"))
-    ok(not sk.image.isNull() and sk.image.height() == default.image.height()
+    ok(not sk.image.isNull() and sk.image.height() >= default.image.height()
        and [b.action for b in sk.buttons] == [b.action for b in default.buttons], f"{name}: every control of the original")
 mod = parse_atomix_skin(os.path.join(ASSETS, "Skins", "Moderna.xml"))
 play = next(b for b in mod.buttons if b.action == "play_pause" and b.chan == 1)

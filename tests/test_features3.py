@@ -240,7 +240,8 @@ ok(dt_ < 0.1, f"button sprites prepared in {dt_ * 1000:.0f} ms (was ~230 ms)")
 # ---------- backup ----------
 import backup, crates, json as _js2, zipfile as _zf
 crates.create("Copia test"); crates.add("Copia test", SONGS[0])
-d1.hotcues = [SR * 2.0, None, None, None]; win._remember_tracks(); win.trackdb.save(force=True)
+d1.hotcues = [SR * 2.0, None, None, None]
+win._remember_tracks(); win.trackdb.save(force=True)
 st = QSettings(main.SETTINGS_ORG, main.SETTINGS_APP); st.setValue("options", _js2.dumps({"opt_wave_shape": "bars"}))
 st.setValue("geom_test", __import__("PySide6.QtCore", fromlist=["QByteArray"]).QByteArray(b"\x00\x01\xff"))
 zp = os.path.join(tempfile.mkdtemp(), "copia.zip")
@@ -256,7 +257,8 @@ ok("Copia test" in crates.names() and os.path.isfile(win.trackdb.file), "import 
 ok(_js2.loads(st2.value("options"))["opt_wave_shape"] == "bars" and bytes(st2.value("geom_test")) == b"\x00\x01\xff",
    "import brings back the settings (binary values too)")
 P.after_import()
-ok(win.trackdb.get(d1.path)["hotcues"][0] == 2.0, "after import the app reloads the song memory")
+_e = win.trackdb.get(d1.path)
+ok(_e is not None and _e["hotcues"][0] == 2.0, "after import the app reloads the song memory")
 bad = os.path.join(tempfile.mkdtemp(), "x.zip")
 with _zf.ZipFile(bad, "w") as z_:
     z_.writestr("../evil.txt", "x")
@@ -265,3 +267,9 @@ try:
 except ValueError:
     ok(True, "rejects a zip that is not an AITOMIX backup")
 crates.delete("Copia test")
+
+# same song on both decks: the idle deck must not erase the other's hot cues
+win.load_track_to_deck(SONGS[0], 1); win.load_track_to_deck(SONGS[0], 2)
+d1.hotcues = [SR * 3.0, None, SR * 7.0, None]
+win._remember_tracks(); win._remember_tracks()
+ok(win.trackdb.get(SONGS[0])["hotcues"][0] == 3.0, "same song on both decks: the idle deck keeps the other's hot cues")

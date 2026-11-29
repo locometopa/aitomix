@@ -32,6 +32,7 @@ class TrackDB:
         self.file = file or os.path.join(user_data_dir(), "tracks.json")
         self._lock = threading.Lock()
         self._dirty = False
+        self._last: dict = {}                # deck -> (path, snapshot) it last wrote or was loaded with
         try:
             with open(self.file, encoding="utf-8") as f:
                 self.data: dict = json.load(f)
@@ -67,11 +68,17 @@ class TrackDB:
         return snap
 
     def remember(self, d) -> bool:
-        """Stores the deck's song state; True if anything changed."""
+        """Stores the deck's song state; True if anything changed. A deck only writes when
+        its own state changed since it last wrote (or loaded the song): with the same song
+        on both decks, the idle one never overwrites the other's cues."""
         snap = self.snapshot(d)
         if snap is None:
             return False
         k = _key(d.path)
+        deck_id = getattr(d, "chan", id(d))
+        if self._last.get(deck_id) == (k, snap):
+            return False
+        self._last[deck_id] = (k, dict(snap))
         snap["stamp"] = _stamp(d.path)
         with self._lock:
             if self.data.get(k) == snap:
@@ -99,6 +106,9 @@ class TrackDB:
             if e.get("key"):
                 d.key = e["key"]
             d.saved_loop = tuple(e["loop"]) if e.get("loop") else None
+        snap = self.snapshot(d)
+        if snap is not None:
+            self._last[getattr(d, "chan", id(d))] = (_key(d.path), snap)   # just loaded: nothing to write yet
         return True
 
     def save(self, force: bool = False):
