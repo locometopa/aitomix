@@ -546,3 +546,214 @@ class FxRack(QWidget):
                      tr(UI_TEXT["effects"], getattr(self.lang, "lang_name", "Español")),
                      QColor(DECK_COLORS[self.chan]))
         p.end()
+
+
+# ---------------------------------------------------------------- dub siren (Samples panel)
+SIREN_TEXT = {
+    "title": _t("SIRENA DUB", "DUB SIREN", "SIRÈNE DUB", "DUB-SIRENE"),
+    "button": _t("SIRENA", "SIREN", "SIRÈNE", "SIRENE"),
+    "hold": _t("mantener", "hold", "maintenir", "halten"),
+    "rate": _t("Veloc.", "Rate", "Vitesse", "Tempo"), "pitch": _t("Tono", "Pitch", "Ton", "Ton"),
+    "depth": _t("Prof.", "Depth", "Prof.", "Tiefe"), "echo": _t("Eco", "Echo", "Écho", "Echo"),
+    "echo_time": _t("T. eco", "Echo t.", "T. écho", "Echo-Z."), "volume": _t("Vol.", "Vol.", "Vol.", "Lautst."),
+    "rise": _t("SUBE", "RISE", "MONTE", "HOCH"), "fall": _t("BAJA", "FALL", "DESC.", "RUNTER"),
+    "wave": _t("OLA", "WAVE", "VAGUE", "WELLE"), "twotone": _t("2 TONOS", "2 TONES", "2 TONS", "2 TÖNE"),
+    "square": _t("CUADR.", "SQUARE", "CARRÉ", "RECHT."), "saw": _t("SIERRA", "SAW", "SCIE", "SÄGE"),
+    "sine": _t("SENO", "SINE", "SINUS", "SINUS"),
+    "tip": _t("Mantén pulsado SIRENA para que suene; al soltar, el eco sigue rebotando. "
+              "Arriba: forma de la onda y modo (sube, baja, ola, dos tonos). Ruletas: arrastrar, doble clic = inicial.",
+              "Hold SIREN to play it; on release the echo keeps bouncing. Top: waveform and mode. "
+              "Knobs: drag, double-click = default.",
+              "Maintenez SIRÈNE ; au relâché, l'écho continue.", "SIRENE gedrückt halten; das Echo klingt nach."),
+}
+SIREN_KNOBS = (("rate", 0.45), ("pitch", 0.45), ("depth", 0.5), ("echo", 0.55), ("echo_time", 0.5), ("volume", 0.7))
+
+
+def _siren_value_text(key, v):
+    from siren import rate_hz, pitch_hz, echo_sec
+    if key == "rate":
+        return f"{rate_hz(v):.1f} Hz"
+    if key == "pitch":
+        return f"{pitch_hz(v):.0f} Hz"
+    if key == "depth":
+        return f"±{2 * v:.1f} oct"
+    if key == "echo_time":
+        return f"{echo_sec(v) * 1000:.0f} ms"
+    return f"{int(round(v * 100))}%"
+
+
+class SirenWidget(QWidget):
+    """Dub siren: wave / mode selectors, a big hold-to-play button and 6 knobs."""
+
+    changed = Signal()
+    W = 196
+
+    def __init__(self, siren, theme: FxTheme, lang, parent=None):
+        super().__init__(parent)
+        self.siren, self.theme, self.lang = siren, theme, lang
+        self.accent = QColor("#FF3B30")
+        self._hover = None
+        self._drag = None
+        self._lit = False
+        self.setFixedWidth(self.W)
+        self.setMouseTracking(True)
+        self.setToolTip(tr(SIREN_TEXT["tip"], self._lang()))
+
+    def _lang(self):
+        return getattr(self.lang, "lang_name", "Español")
+
+    # ----- geometry -----
+    def sel_rects(self):
+        w = (self.width() - 16) // 2
+        return {"wave": QRect(6, 22, w, 18), "mode": QRect(10 + w, 22, w, 18)}
+
+    def button_rect(self) -> QRect:
+        return QRect(8, 46, self.width() - 16, max(36, self.height() - 46 - 2 * 50 - 8))
+
+    def knob_geoms(self):
+        top = self.button_rect().bottom() + 6
+        cell = (self.width() - 8) / 3.0
+        out = []
+        for i, (key, _) in enumerate(SIREN_KNOBS):
+            row, col = divmod(i, 3)
+            cx = 4 + cell * (col + 0.5)
+            cy = top + 12 + 13 + row * 50
+            out.append((key, QPointF(cx, cy), 13.0, QRect(int(4 + cell * col), int(top + row * 50), int(cell), 50)))
+        return out
+
+    def _hit(self, pos):
+        x, y = int(pos.x()), int(pos.y())
+        for k, r in self.sel_rects().items():
+            if r.contains(x, y):
+                return ("sel", k)
+        if self.button_rect().contains(x, y):
+            return ("btn", None)
+        for key, _c, _r, rect in self.knob_geoms():
+            if rect.contains(x, y):
+                return ("knob", key)
+        return None
+
+    # ----- interaction -----
+    def mousePressEvent(self, e):
+        if e.button() != Qt.MouseButton.LeftButton:
+            return
+        hit = self._hit(e.position())
+        if not hit:
+            return
+        if hit[0] == "btn":
+            self.siren.press()
+        elif hit[0] == "sel":
+            from siren import MODES, WAVES
+            if hit[1] == "wave":
+                self.siren.wave = WAVES[(WAVES.index(self.siren.wave) + 1) % len(WAVES)]
+            else:
+                self.siren.mode = MODES[(MODES.index(self.siren.mode) + 1) % len(MODES)]
+            self.changed.emit()
+        else:
+            self._drag = (hit[1], e.position().y(), getattr(self.siren, hit[1]))
+        self.update()
+
+    def mouseMoveEvent(self, e):
+        if self._drag is not None:
+            key, y0, v0 = self._drag
+            scale = 600.0 if e.modifiers() & Qt.KeyboardModifier.ShiftModifier else 150.0
+            setattr(self.siren, key, max(0.0, min(1.0, v0 + (y0 - e.position().y()) / scale)))
+            self.update()
+            return
+        hit = self._hit(e.position())
+        if hit != self._hover:
+            self._hover = hit
+            self.setCursor(Qt.CursorShape.SizeVerCursor if hit and hit[0] == "knob"
+                           else Qt.CursorShape.PointingHandCursor if hit else Qt.CursorShape.ArrowCursor)
+            self.update()
+
+    def mouseReleaseEvent(self, e):
+        if e.button() == Qt.MouseButton.LeftButton:
+            if self._drag is not None:
+                self._drag = None
+                self.changed.emit()
+            self.siren.release()
+            self.update()
+
+    def mouseDoubleClickEvent(self, e):
+        hit = self._hit(e.position())
+        if hit and hit[0] == "knob":
+            setattr(self.siren, hit[1], dict(SIREN_KNOBS)[hit[1]])
+            self.changed.emit()
+            self.update()
+        else:
+            self.mousePressEvent(e)
+
+    def wheelEvent(self, e):
+        hit = self._hit(e.position())
+        if hit and hit[0] == "knob":
+            step = 0.01 if e.modifiers() & Qt.KeyboardModifier.ShiftModifier else 0.04
+            v = getattr(self.siren, hit[1]) + step * (e.angleDelta().y() / 120.0)
+            setattr(self.siren, hit[1], max(0.0, min(1.0, v)))
+            self.changed.emit()
+            self.update()
+            e.accept()
+
+    def leaveEvent(self, e):
+        self._hover = None
+        self.update()
+
+    def tick(self):
+        lit = self.siren.on
+        if lit or lit != self._lit:
+            self._lit = lit
+            self.update()
+
+    # ----- painting -----
+    def paintEvent(self, event):
+        th, lang = self.theme, self._lang()
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        on = self.siren.on
+        paint_card(p, th, QRectF(self.rect()), QColor(self.accent) if on else None)
+        p.setFont(_font(th, 10, True))
+        p.setPen(self.accent)
+        p.drawText(QRect(8, 3, self.width() - 16, 16), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                   tr(SIREN_TEXT["title"], lang))
+        for k, r in self.sel_rects().items():
+            hov = self._hover == ("sel", k)
+            p.setBrush(th.inset)
+            p.setPen(QPen(th.over if hov else QColor(255, 255, 255, 30), 1))
+            p.drawRoundedRect(QRectF(r).adjusted(0.5, 0.5, -0.5, -0.5), 4, 4)
+            p.setFont(_font(th, 9, True))
+            p.setPen(th.text)
+            val = self.siren.wave if k == "wave" else self.siren.mode
+            p.drawText(r, Qt.AlignmentFlag.AlignCenter, tr(SIREN_TEXT[val], lang) + "  ▾")
+        br = QRectF(self.button_rect())
+        hov = self._hover == ("btn", None)
+        if on:
+            pulse = 0.6 + 0.4 * math.sin(time.monotonic() * 2 * math.pi * 4)
+            glow = QColor(self.accent)
+            glow.setAlpha(int(90 * pulse))
+            p.setBrush(glow)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.drawRoundedRect(br.adjusted(-2, -2, 2, 2), 9, 9)
+            p.setBrush(self.accent)
+            p.drawRoundedRect(br, 7, 7)
+            ink = QColor(14, 8, 8)
+        else:
+            p.setBrush(th.inset)
+            p.setPen(QPen(th.over if hov else self.accent, 1.5))
+            p.drawRoundedRect(br.adjusted(0.5, 0.5, -0.5, -0.5), 7, 7)
+            ink = QColor(self.accent)
+        p.setFont(_font(th, 15, True))
+        p.setPen(ink)
+        p.drawText(br.adjusted(0, -6, 0, -6), Qt.AlignmentFlag.AlignCenter, tr(SIREN_TEXT["button"], lang))
+        p.setFont(_font(th, 8, True))
+        p.drawText(br.adjusted(0, 18, 0, 0), Qt.AlignmentFlag.AlignCenter, tr(SIREN_TEXT["hold"], lang))
+        for key, c, rad, _rect in self.knob_geoms():
+            v = getattr(self.siren, key)
+            khov = self._hover == ("knob", key) or (self._drag is not None and self._drag[0] == key)
+            p.setFont(_font(th, 8, True))
+            p.setPen(th.dim)
+            p.drawText(QRectF(c.x() - 30, c.y() - rad - 12, 60, 10), Qt.AlignmentFlag.AlignCenter, tr(SIREN_TEXT[key], lang))
+            paint_knob(p, th, c, rad, v, self.accent, True, khov)
+            p.setFont(_font(th, 8))
+            p.setPen(th.text)
+            p.drawText(QRectF(c.x() - 32, c.y() + rad, 64, 11), Qt.AlignmentFlag.AlignCenter, _siren_value_text(key, v))
+        p.end()

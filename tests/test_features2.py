@@ -92,6 +92,43 @@ modes = [b for b in win.skin.buttons if b.action.startswith("padmode_") and b.ch
 ok(len(modes) == 4 and any(win._is_button_selected(b) and b.action == "padmode_hotcue" for b in modes),
    "Party skin: CUE / LOOP / SMPL / FX buttons, current one lit")
 
+# ---------- dub siren (Samples panel) ----------
+sir = e.siren
+sw = P.siren_widget
+P.setCurrentIndex(2); pump(0.2)
+ok(sw.isVisible() and all(st.isVisible() for st in P.sample_strips), "Samples: the 12 strips and the SIRENA DUB block")
+from PySide6.QtGui import QMouseEvent as _ME
+from PySide6.QtCore import QPointF as _PF, QEvent as _EV
+def smouse(kind, pt):
+    sw.__getattribute__({_EV.Type.MouseButtonPress: "mousePressEvent", _EV.Type.MouseButtonRelease: "mouseReleaseEvent"}[kind])(
+        _ME(kind, pt, sw.mapToGlobal(pt), Qt.MouseButton.LeftButton, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier))
+d1.playing = d2.playing = False
+btn = _PF(sw.button_rect().center())
+smouse(_EV.Type.MouseButtonPress, btn)
+held = np.concatenate([e.mix_block(512) for _ in range(40)])
+ok(sir.on and np.abs(held).max() > 0.05, f"holding SIRENA: it sounds ({np.abs(held).max():.2f})")
+smouse(_EV.Type.MouseButtonRelease, btn)
+tail = np.concatenate([e.mix_block(512) for _ in range(60)])
+ok(not sir.on and np.abs(tail[-2048:]).max() > 1e-3, "released: the echo keeps bouncing")
+for _ in range(1200):
+    if not sir.sounding:
+        break
+    e.mix_block(512)
+ok(not sir.sounding and np.abs(e.mix_block(512)).max() < 1e-6, "…then silence")
+modes_seen, waves_seen = set(), set()
+for k_ in range(4):
+    modes_seen.add(sir.mode); smouse(_EV.Type.MouseButtonPress, _PF(sw.sel_rects()["mode"].center())); smouse(_EV.Type.MouseButtonRelease, _PF(sw.sel_rects()["mode"].center()))
+for k_ in range(3):
+    waves_seen.add(sir.wave); smouse(_EV.Type.MouseButtonPress, _PF(sw.sel_rects()["wave"].center())); smouse(_EV.Type.MouseButtonRelease, _PF(sw.sel_rects()["wave"].center()))
+ok(modes_seen == {"rise", "fall", "wave", "twotone"} and waves_seen == {"square", "saw", "sine"},
+   "mode (sube/baja/ola/2 tonos) and wave (cuadrada/sierra/seno) selectors")
+sir.release()
+win.execute_action("siren", "default", True); ok(sir.on, "keyboard shortcut 'Sirena dub' while held")
+win.execute_action("siren", "default", False); ok(not sir.on, "…released with the key")
+sir.pitch = 0.9; sir.mode = "twotone"
+ok(P.get_settings()["siren"]["pitch"] == 0.9 and P.get_settings()["siren"]["mode"] == "twotone", "siren settings saved")
+sw.grab()
+
 # ---------- live broadcast (fake Icecast server) ----------
 class FakeIcecast:
     def __init__(self, mode="put"):

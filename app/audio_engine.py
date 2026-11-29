@@ -1121,6 +1121,8 @@ class AudioEngine(QObject):
         self.crossfader = 0.5  # 0.0 = Deck 1, 1.0 = Deck 2
         self.master_gain = 1.0    # master volume (controller MAIN knob)
         self.taps: list = []      # callables fed a copy of every master block (live broadcast)
+        from siren import DubSiren
+        self.siren = DubSiren()   # Samples panel: dub siren synthesised live
         self.pfl_chan: int | None = None   # headphone pre-listen chosen on a controller (None = auto)
         self.crossfader_mode = "Smooth"  # Smooth, Full, Cut
         self.pitch_range = 0.08  # 0.08 (±8%) or 0.34 (±34%)
@@ -1582,6 +1584,12 @@ class AudioEngine(QObject):
                     if v.pos < len(v.data):
                         still.append(v)
                 self._active_samples = still
+
+        # Dub siren (Samples panel): mixed like a sample, so it is recorded and broadcast too
+        sir = self.siren.render(frames)
+        if sir is not None:
+            mix += sir
+            smp_bus += sir
 
         # Soft clip & convert to int16
         if self.master_gain != 1.0:

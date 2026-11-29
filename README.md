@@ -20,6 +20,7 @@ app/            código
   fxdsp.py        efectos Gate, Roll, Bitcrusher, Phaser, Reverb
   crates.py       "Mis listas" (M3U en %APPDATA%\AITOMIX\lists)
   broadcast.py    emisión en directo a un servidor Icecast (MP3)
+  siren.py        sirena dub sintetizada en tiempo real (pestaña Samples)
   midi.py         controladores MIDI (WinMM, sin paquetes extra): perfiles, pads, jog, LEDs, aprender
   stems.py        stems: rápidos por EQ al cargar, luego IA (Demucs) en segundo plano + caché
   stems_demucs.py separación con Demucs (htdemucs) en ONNX Runtime (GPU DirectML o CPU)
@@ -97,6 +98,9 @@ py -3.12 -m venv .venv-export
 - **Modos de pad en pantalla** (skin Party): CUE / LOOP / SMPL / FX, compartidos con el controlador.
 - **Emitir en directo** (Grabar): a un servidor Icecast (radio por internet) en MP3 128/192/320 kbps.
 - Icono de AITOMIX en la barra de tareas de Windows.
+- **Sirena dub** (1.0.9, pestaña Samples): suena mientras se mantiene el botón SIRENA y el eco sigue
+  al soltar. Onda cuadrada / sierra / seno; modo sube / baja / ola / dos tonos; ruletas de velocidad,
+  tono, profundidad, eco, tiempo de eco y volumen. También con un atajo de teclado (*Sirena dub*).
 
 ## YouTube
 

@@ -1499,6 +1499,8 @@ class AtomixMP3Window(QWidget):
                 d.pos = float(np.clip(d.pos + step, 0, len(d.samples) - 1))
         elif action == "magic":
             e.magic_sync(chan, align=True, start=True)
+        elif action == "siren":
+            (e.siren.press if pressed else e.siren.release)()
         elif action == "magic_bpm":
             e.magic_sync(chan, align=False)
         elif action == "sync":

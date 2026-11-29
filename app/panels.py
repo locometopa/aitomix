@@ -1688,7 +1688,7 @@ class AtomixBrowserPanels(QStackedWidget):
                 wdg.setStyleSheet(ss)
         if getattr(self, "fx_theme", None) is not None:
             self.fx_theme.from_spec(s)
-            for wdg in [*self.fx_racks, *self.fx_cols]:
+            for wdg in [*self.fx_racks, *self.fx_cols, *([self.siren_widget] if hasattr(self, "siren_widget") else [])]:
                 wdg.update()
         rc = getattr(s, "recolor", None)
         if rc is not None or getattr(self, "_recolored", False):
@@ -2550,8 +2550,18 @@ class AtomixBrowserPanels(QStackedWidget):
             if not os.path.isfile(p):
                 p = ""
             strip = SampleStripWidget(i, p, self.sheet, self._play_sample, self._load_custom_sample)
+            strip.setMinimumWidth(40)
             self.sample_strips.append(strip)
             lay.addWidget(strip, 1)
+        # dub siren, synthesised live (hold to play)
+        from fxrack import SirenWidget
+        if getattr(self, "fx_theme", None) is None:      # shared with the Effects panel (built next)
+            self.fx_theme = FxTheme()
+            self.fx_theme.from_spec(self.spec)
+        self.siren_widget = SirenWidget(self.engine.siren, self.fx_theme, self.lang)
+        self.siren_widget.changed.connect(self.options_changed.emit)
+        lay.addSpacing(4)
+        lay.addWidget(self.siren_widget)
 
         self.addWidget(w)
 
@@ -2571,8 +2581,9 @@ class AtomixBrowserPanels(QStackedWidget):
         lay = QHBoxLayout(w)
         lay.setContentsMargins(4, 3, 4, 4)
         lay.setSpacing(6)
-        self.fx_theme = FxTheme()
-        self.fx_theme.from_spec(self.spec)
+        if getattr(self, "fx_theme", None) is None:
+            self.fx_theme = FxTheme()
+            self.fx_theme.from_spec(self.spec)
         self.fx_racks = [FxRack(self.engine, chan, DEFAULT_SLOTS, self.fx_theme, self.lang) for chan in (1, 2)]
         self.fx_cols = [u for r in self.fx_racks for u in r.units]   # 3 per deck (shortcuts effect1..3)
         lay.addWidget(self.fx_racks[0], 1)
@@ -3018,7 +3029,7 @@ class AtomixBrowserPanels(QStackedWidget):
             "auto_bpm": e.auto_bpm, "auto_sync": e.auto_sync, "auto_gain": e.auto_gain,
             "auto_pitch_reset": e.auto_pitch_reset, "mix_length_sec": e.mix_length_sec,
             "rec_autostart": e.rec_autostart, "rec_autocut": e.rec_autocut, "rec_path": self.rec_path,
-            "rec_format": e.rec_format, "broadcast": self.broadcaster.to_dict(),
+            "rec_format": e.rec_format, "broadcast": self.broadcaster.to_dict(), "siren": e.siren.to_dict(),
             "fx_slots": [c.effect for c in self.fx_cols],
             "playlist": list(self.playlist),
             "favorites": list(self.favorites),
@@ -3058,6 +3069,7 @@ class AtomixBrowserPanels(QStackedWidget):
         if s.get("rec_format") in ("wav", "mp3"):
             e.rec_format = s["rec_format"]
         self.broadcaster.from_dict(s.get("broadcast") or {})
+        e.siren.from_dict(s.get("siren") or {})
         self._refresh_bc_rows()
         self._refresh_rec_rows()
         slots = s.get("fx_slots")
@@ -3125,6 +3137,10 @@ class AtomixBrowserPanels(QStackedWidget):
             self.search_edit.setPlaceholderText(extra_string(L, "ScHint" if self._search_source == "soundcloud" else "YtHint"))
         for u in self.fx_cols:
             u._bind()
+        if hasattr(self, "siren_widget"):
+            from fxrack import SIREN_TEXT, tr as _tr
+            self.siren_widget.setToolTip(_tr(SIREN_TEXT["tip"], L.lang_name))
+            self.siren_widget.update()
         for r in self.fx_racks:
             r.update()
         self.files_table.setHorizontalHeaderLabels(
@@ -3208,6 +3224,8 @@ class AtomixBrowserPanels(QStackedWidget):
     def _on_tick(self):
         for col in self.fx_cols:
             col.tick()
+        if hasattr(self, "siren_widget"):
+            self.siren_widget.tick()
         if hasattr(self, "broadcaster"):
             txt = self._bc_status_text()
             if self.lbl_bc_status.text() != txt:
