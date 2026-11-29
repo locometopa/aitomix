@@ -21,6 +21,7 @@ import numpy as np
 
 SR = 44100
 MODES = ("rise", "fall", "wave", "twotone", "raid")
+VOLUME_GAIN = 1.0     # Vol. 70 % = about 6 dB over a song at its normal level; 100 % = +3 dB more
 RAID_HARMONICS = (1.0, 0.85, 0.42, 0.28, 0.12, 0.06)   # fundamental, 2nd ... 6th
 RAID_SWELL_HZ = 0.25                                    # the horn turning: louder every ~4 s
 WAVES = ("square", "saw", "sine")
@@ -123,8 +124,8 @@ class DubSiren:
         sw_ph = self._swell + n * RAID_SWELL_HZ / SR
         self._swell = float((self._swell + frames * RAID_SWELL_HZ / SR) % 1.0)
         swell = 1.0 - self.raid_depth * 0.6 * (0.5 - 0.5 * np.cos(2.0 * np.pi * sw_ph))
-        air = self._rng.standard_normal(frames) * 0.04                   # the rush of air
-        return (tone * 0.3 + air) * (s ** 1.4) * swell
+        air = self._rng.standard_normal(frames) * 0.08                   # the rush of air
+        return (tone * 0.6 + air) * (s ** 1.4) * swell
 
     def render(self, frames: int) -> np.ndarray | None:
         """(frames, 2) float32, or None when silent."""
@@ -172,5 +173,5 @@ class DubSiren:
             self._tail = max(0, self._tail - frames)
             if self._tail == 0:
                 self._buf[:] = 0.0
-        out = (y * (0.6 * self.volume)).astype(np.float32)
+        out = (y * (VOLUME_GAIN * self.volume)).astype(np.float32)
         return np.stack([out, out], axis=1)
