@@ -23,6 +23,7 @@ QT_EXCLUDES = [
 ASSETS = os.path.join(ROOT, "assets")
 ASSET_DATAS = [(os.path.join(ASSETS, n), os.path.join("assets", n) if os.path.isdir(os.path.join(ASSETS, n)) else "assets")
                for n in os.listdir(ASSETS) if n != "models"]
+ASSET_DATAS.append((os.path.join(ROOT, "docs", "MANUAL.md"), "docs"))      # Opciones -> Manual...
 
 a = Analysis(
     [os.path.join(APP, "main.py")],

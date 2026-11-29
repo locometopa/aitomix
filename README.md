@@ -20,7 +20,10 @@ app/            código
   fxdsp.py        efectos Gate, Roll, Bitcrusher, Phaser, Reverb
   crates.py       "Mis listas" (M3U en %APPDATA%\AITOMIX\lists)
   broadcast.py    emisión en directo a un servidor Icecast (MP3)
-  siren.py        sirena dub sintetizada en tiempo real (pestaña Samples)
+  siren.py        sirenas y FX sintetizados en tiempo real (dub, antiaérea, bocina, láser, riser)
+  visuals.py      visuales a pantalla completa para un proyector
+  requests_server.py peticiones de canciones desde el móvil (página web en la red local)
+  backup.py       copia de seguridad (exportar / importar en un .zip)
   midi.py         controladores MIDI (WinMM, sin paquetes extra): perfiles, pads, jog, LEDs, aprender
   stems.py        stems: rápidos por EQ al cargar, luego IA (Demucs) en segundo plano + caché
   stems_demucs.py separación con Demucs (htdemucs) en ONNX Runtime (GPU DirectML o CPU)
@@ -32,6 +35,7 @@ assets/         skins (Default, Negro, Moderna, Party), idiomas, samples, cancio
   models/         htdemucs.onnx (no está en git: 174 MB; ver abajo)
 installer/      build.ps1, aitomix.spec (PyInstaller), aitomix.iss (Inno Setup), icono
 tools/          generadores de las skins Negro/Moderna/Party y exportación/comprobación de Demucs
+docs/MANUAL.md  manual de usuario (Opciones → Manual...)
 tests/          pruebas (python tests/run_all.py)
 ```
 
@@ -78,6 +82,23 @@ py -3.12 -m venv .venv-export
   gráfica integrada + dedicada) usa la de alto rendimiento; tras la primera canción la opción
   muestra «· GPU» o «· CPU» y el nombre de la GPU en su ayuda. Demucs corre en un
   proceso aparte para no cortar nunca el audio.
+
+## Manual
+
+`docs/MANUAL.md` explica todas las funciones y cómo se usan, con las novedades de cada versión.
+Se abre dentro del programa en **Opciones → Manual...** (va incluido en el instalador).
+**Cada función nueva se documenta ahí en el mismo cambio**; las pruebas comprueban que cada
+opción esté explicada y que haya una entrada para la versión actual.
+
+## Novedades de la 1.0.12
+
+- **Quantize** (Opciones): hot cues, cue y loops caen en el beat; saltar a un hot cue sonando conserva la fase.
+- **Rejilla editable**: clic derecho en la onda (fijar beat, mover ±5 ms, BPM ±0,05 / ×2 / ÷2) o Ctrl + arrastrar.
+- **Cambio de tono** ±semitonos y **key match** con el otro plato, sin cambiar la velocidad.
+- **Filtro** en la skin Moderna y atajos de filtro; **bocina, láser y riser** junto a la sirena.
+- **Visuales** a pantalla completa (segunda pantalla), **peticiones desde el móvil** (Opciones →
+  *Peticiones por móvil*, `app/requests_server.py`) y **copia de seguridad** (`app/backup.py`).
+- Arranque más rápido (demos en segundo plano, análisis en paralelo).
 
 ## Novedades de la 1.0.7
 

@@ -45,7 +45,7 @@ from PySide6.QtWidgets import (
 
 from audio_engine import list_output_devices, decode_audio_file, detect_bpm
 from skin_parser import recolor_qimage
-from paths import user_data_dir
+from paths import user_data_dir, resource_dir
 from version import APP_NAME, UPDATE_REPO, __version__
 from shortcuts import ShortcutConfigDialog
 from effects import EFFECTS, DEFAULT_SLOTS
@@ -636,6 +636,7 @@ _EXTRA_STRINGS = {
                 "Français": "Titre|Artiste|Fois|Qui", "German": "Titel|Künstler|Mal|Wer"},
     "ReqToPl": {"Español": "A la playlist", "English": "To playlist", "Français": "À la playlist", "German": "Zur Playlist"},
     "ReqRemove": {"Español": "Quitar", "English": "Remove", "Français": "Retirer", "German": "Entfernen"},
+    "OptManual": {"Español": "Manual...", "English": "Manual...", "Français": "Manuel...", "German": "Handbuch..."},
     "OptBackup": {"Español": "Copia de seguridad...", "English": "Backup...", "Français": "Sauvegarde...",
                   "German": "Sicherung..."},
     "BackupInfo": {"Español": "Guarda en un .zip tus ajustes, atajos, listas, biblioteca, BPM, la memoria de cada canción "
@@ -3008,6 +3009,7 @@ class AtomixBrowserPanels(QStackedWidget):
             ("shortcuts", "Shortcuts", "Atajos de Teclado...", None, self._open_shortcuts_dialog, "Shortcuts"),
             ("midi", None, "Controlador MIDI...", None, self._open_midi_dialog, None),
             ("backup", None, "Copia de seguridad...", None, self._open_backup_dialog, None),
+            ("manual", None, "Manual...", None, self._open_manual, None),
             ("history", "History", "Historial...", None, self._save_history_dialog, "History"),
             ("website", "WebSite", "Página Web...", None, lambda: webbrowser.open("https://www.virtualdj.com"), "WebSite"),
             ("language", None, "Language", lambda: (None, f": {self.lang.lang_name}"), self._cyc_language, None),
@@ -3063,7 +3065,7 @@ class AtomixBrowserPanels(QStackedWidget):
                        "youtube": "OptYouTube", "midi": "OptMidi", "wave_size": "OptWaveSize",
                        "wave_shape": "OptWaveShape", "eq_mode": "OptEqMode", "am_stems": "OptAmStems",
                        "quantize": "OptQuantize", "requests": "OptRequests",
-                       "backup": "OptBackup"}
+                       "backup": "OptBackup", "manual": "OptManual"}
         name = self.lang.get("Options", name_key, name_def) if name_key else (
             extra_string(self.lang, extra_names[key]) if key in extra_names else name_def)
         row.setName(name.strip())
@@ -3448,6 +3450,16 @@ class AtomixBrowserPanels(QStackedWidget):
         if dlg.exec() and dlg.selected_xml:
             self.skin_changed.emit(dlg.selected_xml)
 
+    def _open_manual(self):
+        """The user manual (docs/MANUAL.md) in a window with an index."""
+        old = getattr(self, "manual_window", None)
+        if old is not None and old.isVisible():
+            old.raise_()
+            old.activateWindow()
+            return
+        self.manual_window = ManualWindow(self.window())
+        self.manual_window.show()
+
     def _open_visuals_dialog(self):
         """Full-screen visuals (second screen if there is one): see visuals.py."""
         from visuals import VisualsWindow
@@ -3534,3 +3546,75 @@ class AtomixBrowserPanels(QStackedWidget):
                 self.lbl_rec_status.setText("")
         except (TypeError, ValueError):
             pass
+
+
+def manual_path() -> str:
+    return os.path.join(resource_dir(), "docs", "MANUAL.md")
+
+
+class ManualWindow(QDialog):
+    """Shows docs/MANUAL.md: the index on the left jumps to each section; text search on top."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        from PySide6.QtWidgets import QTextBrowser, QListWidget, QSplitter
+        self.setWindowTitle(f"{APP_NAME} {__version__} · Manual")
+        self.setWindowFlag(Qt.WindowType.WindowMaximizeButtonHint, True)
+        self.resize(980, 720)
+        try:
+            with open(manual_path(), encoding="utf-8") as f:
+                text = f.read()
+        except OSError:
+            text = "# Manual\n\nNo se encuentra el archivo del manual."
+        self.browser = QTextBrowser()
+        self.browser.setOpenExternalLinks(True)
+        self.browser.document().setDefaultStyleSheet(
+            "h1{color:#ff5a36} h2{color:#ff5a36;margin-top:18px} h3{color:#d0d6e2}"
+            "table{border-collapse:collapse} td,th{padding:4px 8px;border:1px solid #444}"
+            "code{background:#222;color:#ffd27a}")
+        self.browser.setStyleSheet("QTextBrowser{background:#15171c;color:#e6e9ef;font:11pt 'Segoe UI';"
+                                   "border:0;padding:12px}")
+        self.browser.setMarkdown(text)
+        self.index = QListWidget()
+        self.index.setStyleSheet("QListWidget{background:#0f1115;color:#cfd5e1;font:10pt 'Segoe UI';border:0}"
+                                 "QListWidget::item{padding:5px 8px}"
+                                 "QListWidget::item:selected{background:#ff5a36;color:#fff}")
+        self.sections = [ln[3:].strip() for ln in text.splitlines() if ln.startswith("## ") and ln[3:].strip() != "Índice"]
+        self.index.addItems(self.sections)
+        self.index.setWordWrap(True)
+        self.index.currentRowChanged.connect(self._goto)
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("Buscar en el manual (Enter = siguiente)")
+        self.search.returnPressed.connect(self._find)
+        split = QSplitter()
+        split.addWidget(self.index)
+        split.addWidget(self.browser)
+        split.setSizes([290, 690])
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(6, 6, 6, 6)
+        lay.addWidget(self.search)
+        lay.addWidget(split, 1)
+
+    def _goto(self, row: int):
+        if not 0 <= row < len(self.sections):
+            return
+        doc = self.browser.document()
+        block = doc.begin()
+        while block.isValid():
+            if block.text().strip() == self.sections[row] and block.blockFormat().headingLevel() == 2:
+                cur = self.browser.textCursor()
+                cur.setPosition(block.position())
+                self.browser.setTextCursor(cur)
+                sb = self.browser.verticalScrollBar()
+                sb.setValue(sb.maximum())                     # put the heading at the top
+                self.browser.ensureCursorVisible()
+                return
+            block = block.next()
+
+    def _find(self):
+        t = self.search.text().strip()
+        if t and not self.browser.find(t):
+            cur = self.browser.textCursor()
+            cur.setPosition(0)
+            self.browser.setTextCursor(cur)                   # wrap around
+            self.browser.find(t)

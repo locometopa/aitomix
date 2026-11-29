@@ -273,3 +273,25 @@ win.load_track_to_deck(SONGS[0], 1); win.load_track_to_deck(SONGS[0], 2)
 d1.hotcues = [SR * 3.0, None, SR * 7.0, None]
 win._remember_tracks(); win._remember_tracks()
 ok(win.trackdb.get(SONGS[0])["hotcues"][0] == 3.0, "same song on both decks: the idle deck keeps the other's hot cues")
+
+# ---- manual (Opciones -> Manual...) ----
+import panels as _panels
+from version import __version__ as _ver
+_mp = _panels.manual_path()
+ok(os.path.isfile(_mp), "docs/MANUAL.md is where the app looks for it")
+_mt = open(_mp, encoding="utf-8").read()
+ok(f"### {_ver}" in _mt, f"the manual has a 'novedades' entry for this version ({_ver})")
+_missing = [d[1].strip().rstrip(".").strip() for k, d in P._opt_defs.items()
+            if k not in ("website", "updates") and d[1].strip().rstrip(".").strip() not in _mt]
+ok(not _missing, f"every option is explained in the manual (missing: {_missing})")
+ok("manual" in P._opt_rows, "Opciones has a Manual... row")
+P._open_manual(); app.processEvents()
+mw = P.manual_window
+ok(mw.isVisible() and mw.index.count() >= 20 and "Copia de seguridad" in mw.browser.toPlainText(),
+   f"manual window opens with its index ({mw.index.count()} sections)")
+_row = [i for i, s in enumerate(mw.sections) if "Peticiones" in s][0]
+mw.index.setCurrentRow(_row); app.processEvents()
+ok("Peticiones" in mw.browser.textCursor().block().text(), "clicking the index jumps to that section")
+mw.search.setText("Ctrl + arrastrar"); mw._find()
+ok(mw.browser.textCursor().hasSelection(), "search finds text in the manual")
+mw.close()
