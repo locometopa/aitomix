@@ -41,6 +41,7 @@ class WaveformView:
         self.sec_window = 8.0      # real-time seconds across the waveform (mouse wheel zooms)
         self._tiles: dict[int, tuple] = {}   # chan -> (key, {tile index: QImage})
         self.status_text = {"eq": "EQ", "ai": "IA"}
+        self.model_progress = lambda: -1.0    # AI model download (set by the main window)
 
     # ---------- geometry ----------
     @staticmethod
@@ -230,8 +231,11 @@ class WaveformView:
         p.setPen(QColor(235, 235, 240))
         bpm = d.effective_bpm(self.engine.pitch_range)
         p.drawText(QRect(side.x() + 6, y0 + line_h, SIDE_W - 8, line_h), Qt.AlignmentFlag.AlignVCenter, f"{bpm:.1f}")
+        mp = self.model_progress()
         if d.stem_progress >= 0:
             st, stc = f"{int(d.stem_progress * 100)}%", QColor("#FFD400")
+        elif mp >= 0 and d.stem_source != "ai":
+            st, stc = f"IA ↓{int(mp * 100)}%", QColor("#FFD400")
         elif d.stem_source:
             st = self.status_text.get(d.stem_source, "")
             stc = QColor("#38D39F") if d.stem_source == "ai" else QColor(170, 170, 180)

@@ -30,9 +30,23 @@ _DML = "DmlExecutionProvider"
 _CPU = "CPUExecutionProvider"
 
 
-def model_path() -> str:
+MODEL_FILE = "htdemucs.onnx"
+
+
+def bundled_model_path() -> str:
     from paths import assets_dir
-    return os.path.join(assets_dir(), "models", "htdemucs.onnx")
+    return os.path.join(assets_dir(), "models", MODEL_FILE)
+
+
+def user_model_path() -> str:
+    """Where the app downloads the model on first use (the installer doesn't ship it)."""
+    from paths import user_data_dir
+    return os.path.join(user_data_dir(), "models", MODEL_FILE)
+
+
+def model_path() -> str:
+    b = bundled_model_path()
+    return b if os.path.isfile(b) else user_model_path()
 
 
 def is_available() -> bool:

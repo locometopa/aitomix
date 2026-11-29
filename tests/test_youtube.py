@@ -1,0 +1,158 @@
+"""YouTube source: memory store, loading from memory, option, search UI, yt-dlp swap.
+The last part searches and loads a real song when there is internet (skipped offline)."""
+import os, sys, tempfile, time
+os.environ["APPDATA"] = os.environ.get("AITOMIX_TEST_APPDATA") or tempfile.mkdtemp(prefix="aitomix_test_")
+sys.path.insert(0, os.path.join(os.getcwd(), "app")); os.environ["QT_QPA_PLATFORM"] = "offscreen"
+from PySide6.QtWidgets import QApplication
+from PySide6.QtCore import QSettings, QMimeData, QPointF, Qt
+from PySide6.QtGui import QDropEvent
+app = QApplication(sys.argv)
+import main
+main.SETTINGS_ORG = "AtomixMP3ReplicaTest"
+main.INSTANCE_SERVER = "AITOMIX-test-instance"
+QSettings(main.SETTINGS_ORG, main.SETTINGS_APP).clear()
+import youtube as yt
+import stems as stems_mod
+from audio_engine import decode_audio_file, is_stream_path
+from paths import user_data_dir
+ok = lambda c, m: print(("PASS " if c else "FAIL ") + m, flush=True)
+
+ASSETS = os.path.abspath("assets")
+SONGS = sorted(os.path.join(ASSETS, "Sample Songs", f) for f in os.listdir(os.path.join(ASSETS, "Sample Songs")))
+
+def pump(sec, until=None):
+    t = time.time()
+    while time.time() - t < sec:
+        app.processEvents(); time.sleep(0.01)
+        if until and until():
+            return True
+    return bool(until and until())
+
+# ---------- helpers ----------
+ok(yt.split_title("Daft Punk - One More Time (Official Video)", "Daft Punk") == ("One More Time", "Daft Punk"),
+   "title 'Artist - Song (Official Video)' split")
+ok(yt.split_title("Strobe", "deadmau5 - Topic") == ("Strobe", "deadmau5"), "'- Topic' channels give the artist")
+ok(yt.fmt_duration(322) == "5:22" and yt.fmt_duration(3725) == "1:02:05", "durations formatted")
+ok(is_stream_path("youtube:abc") and not is_stream_path(r"C:\music\a.mp3") and not is_stream_path("a.mp3"),
+   "youtube: paths told apart from files (C:\\ is not a scheme)")
+
+# ---------- memory store + decoding from memory ----------
+data = open(SONGS[0], "rb").read()
+yt.STORE.put("FAKE0000001", data, {"title": "Song", "author": "Artist"})
+s, meta = decode_audio_file(yt.path_for("FAKE0000001"))
+ref, _ = decode_audio_file(SONGS[0])
+ok(s.shape == ref.shape and meta["title"] == "Song" and meta["author"] == "Artist", "decoded from memory like the file")
+small = yt.MemoryStore(max_bytes=len(data) * 2 + 10)
+for i in range(4):
+    small.put(f"v{i}", data, {})
+ok("v0" not in small and "v1" not in small and "v3" in small, "memory store drops the oldest songs")
+try:
+    decode_audio_file("youtube:NOTLOADED")
+    ok(False, "missing song raises")
+except RuntimeError:
+    ok(True, "a song not in memory raises a clear error")
+
+# ---------- window: option, loading through the background loader ----------
+win = main.AtomixMP3Window(ASSETS); win.show()
+P = win.panels
+win.stems.cache = stems_mod.StemCache(tempfile.mkdtemp(prefix="aitomix_stemcache_"))
+ok(P.opt_youtube is False and P.src_btns["youtube"].isHidden(), "YouTube off by default (no source buttons)")
+win.load_track_to_deck("youtube:NOTLOADED", 1)
+ok(win.engine.decks[1].path != "youtube:NOTLOADED" and not win.yt_loader.pending, "with the option off, YouTube paths are ignored")
+P._cyc_youtube()
+ok(P.opt_youtube and not P.src_btns["youtube"].isHidden(), "Opciones -> YouTube: Activo shows the source buttons")
+P.set_search_source("youtube")
+ok(P.search_stack.currentWidget() is P.yt_table and P.search_edit.placeholderText(), "YouTube source shows its table")
+P.set_search_source("local")
+ok(P.search_stack.currentWidget() is P.search_table, "back to my music")
+ok(P.get_settings()["opt_youtube"] is True, "option saved with the settings")
+
+# fake fetch: the loader thread fills the store, then the deck loads from memory
+real_fetch = yt.fetch
+def fake_fetch(vid, progress=None, cancel=None):
+    for f in (0.3, 0.6, 1.0):
+        time.sleep(0.05)
+        if progress: progress(f)
+    yt.STORE.put(vid, data, {"title": "Fake title", "author": "Fake artist"})
+    return {}
+yt.fetch = fake_fetch
+d1 = win.engine.decks[1]
+win.load_track_to_deck("youtube:FAKE0000002", 1)
+ok("YouTube" in d1.error_msg and win.yt_loader.pending.get(1) == "youtube:FAKE0000002", "deck shows 'YouTube: cargando'")
+ok(pump(10, lambda: d1.samples is not None and d1.path == "youtube:FAKE0000002"), "song loaded on deck A from memory")
+ok(d1.title == "Fake title" and d1.author == "Fake artist" and d1.bpm > 0 and not d1.error_msg,
+   f"title/author from YouTube, BPM {d1.bpm:.1f}")
+pump(8, lambda: d1.stem_source != "")
+ok(d1.stem_source in ("eq", "ai") and not os.listdir(win.stems.cache.root), "stems work but nothing is cached on disk")
+# a newer request for the same deck wins
+yt.fetch = lambda vid, progress=None, cancel=None: (time.sleep(0.4), yt.STORE.put(vid, data, {"title": vid}))[1] or {}
+win.load_track_to_deck("youtube:FAKE0000003", 2)
+win.load_track_to_deck(SONGS[1], 2)
+pump(1.2)
+ok(win.engine.decks[2].path == SONGS[1], "loading a file meanwhile cancels the YouTube load on that deck")
+# failure message
+def bad_fetch(vid, progress=None, cancel=None):
+    raise yt.YouTubeError("unavailable", "private")
+yt.fetch = bad_fetch
+win.load_track_to_deck("youtube:FAKE0000004", 2)
+ok(pump(3, lambda: "disponible" in win.engine.decks[2].error_msg), f"unavailable video reported ({win.engine.decks[2].error_msg})")
+yt.fetch = real_fetch
+
+# drag a result onto deck B (text "youtube:<id>", no file URL)
+md = QMimeData(); md.setText("youtube:FAKE0000001")
+pt = QPointF(win.width() * 0.75, 200)
+ev = QDropEvent(pt, Qt.DropAction.CopyAction, md, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
+win.dropEvent(ev)
+ok(win.engine.decks[2].path == "youtube:FAKE0000001", "dropping a YouTube result on a deck loads it")
+
+# results table
+res = [yt.YtResult("FAKE0000001", "Song", "Artist", 200.0), yt.YtResult("FAKE0000005", "Other", "Band", 3700.0)]
+P._yt_query_id = 7; P._on_yt_results(7, res, "")
+ok(P.yt_table.rowCount() == 2 and P.yt_table.item(1, 2).text() == "1:01:40" and "2" in P.lbl_yt_status.text(),
+   "results listed with their length")
+P._on_yt_results(6, [], "")
+ok(P.yt_table.rowCount() == 2, "an older search's answer is ignored")
+P._yt_query_id = 8; P._on_yt_results(8, [], "network")
+ok(P.lbl_yt_status.text() == main.extra_string(P.lang, "YtErrNetwork"), "network error shown")
+
+# ---------- yt-dlp: a newer copy in the user folder replaces the bundled one (next start) ----------
+import subprocess
+fake_app = tempfile.mkdtemp(prefix="aitomix_ytdlp_")
+fake_dir = os.path.join(fake_app, "AITOMIX", "yt-dlp", "9999.1.1", "yt_dlp")
+os.makedirs(fake_dir)
+open(os.path.join(fake_dir, "__init__.py"), "w").write("from . import version\n")
+open(os.path.join(fake_dir, "version.py"), "w").write("__version__ = '9999.1.1'\n")
+code = "import sys; sys.path.insert(0, 'app'); import youtube as y; print(y.current_version(), y._bundled_version())"
+out = subprocess.run([sys.executable, "-c", code], env=dict(os.environ, APPDATA=fake_app), capture_output=True,
+                     text=True, timeout=60).stdout.split()
+ok(out[:1] == ["9999.1.1"] and out[1:] != ["9999.1.1"], f"a newer yt-dlp in the user folder is used at start ({out})")
+import youtube as _y
+_y._ytdlp(); _y._activate_newest()
+ok("yt_dlp" in sys.modules and _y._active_dir is None, "never swapped after yt-dlp is loaded (it patches urllib3)")
+
+# ---------- real YouTube (needs internet) ----------
+try:
+    import urllib.request
+    urllib.request.urlopen("https://www.youtube.com", timeout=5).close()
+    online = True
+except Exception:
+    online = False
+if online and yt.available():
+    P.set_search_source("youtube")
+    P.yt_table.set_results([])
+    P.search_youtube("daft punk one more time")
+    ok(pump(40, lambda: P.yt_table.rowCount() > 0), f"real search: {P.yt_table.rowCount()} results ({P.lbl_yt_status.text()})")
+    if P.yt_table.rowCount():
+        path = P.yt_table.item(0, 0).data(Qt.ItemDataRole.UserRole)
+        t0 = time.time()
+        win.load_track_to_deck(path, 1)
+        ok(pump(90, lambda: d1.path == path and d1.samples is not None),
+           f"real song loaded into memory and onto deck A in {time.time() - t0:.1f} s (BPM {d1.bpm:.1f})")
+        ok(not any(f.endswith((".webm", ".m4a", ".opus")) for _, _, fs in os.walk(os.environ["APPDATA"]) for f in fs),
+           "no audio file written")
+else:
+    print("PASS (offline: real YouTube check skipped)")
+
+for d in win.engine.decks.values():
+    d.playing = False
+win.close()

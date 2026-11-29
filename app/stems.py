@@ -16,7 +16,7 @@ import time
 import numpy as np
 from PySide6.QtCore import QObject, Signal
 
-from audio_engine import SAMPLE_RATE, compute_eq_stems, decode_audio_file
+from audio_engine import SAMPLE_RATE, compute_eq_stems, decode_audio_file, is_stream_path
 from paths import user_data_dir
 
 CACHE_LIMIT_BYTES = 3 * 1024 ** 3      # stems cache size kept on disk (oldest dropped first)
@@ -139,6 +139,96 @@ class StemCache:
             total -= size
 
 
+# AI model: not in the installer (174 MB); downloaded once on first use, checked by size + SHA-256
+MODEL_URL = "https://github.com/locometopa/aitomix/releases/download/models-v1/htdemucs.onnx"
+MODEL_SHA256 = "cc5927868b7fb8a843a9845ff7d2ff43673b452976d0fd8ec7e0ac1052fb4369"
+MODEL_SIZE = 174264932
+MODEL_RETRY_SEC = 600
+
+
+class ModelDownloader:
+    """Downloads the Demucs model to %APPDATA%/AITOMIX/models in the background
+    (resumes a partial download, verifies it, then moves it into place)."""
+
+    def __init__(self, url: str = MODEL_URL, sha256: str = MODEL_SHA256, size: int = MODEL_SIZE):
+        self.url, self.sha256, self.size = url, sha256, size
+        self.progress = -1.0          # 0..1 while downloading, else -1
+        self.error = ""
+        self._thread = None
+        self._failed_at = 0.0
+
+    def target(self) -> str:
+        import stems_demucs
+        return stems_demucs.user_model_path()
+
+    def needed(self) -> bool:
+        import importlib.util
+        try:
+            import stems_demucs
+            if getattr(stems_demucs, "__file__", None) is None:   # stand-in module (tests)
+                return False
+            return importlib.util.find_spec("onnxruntime") is not None and not os.path.isfile(stems_demucs.model_path())
+        except Exception:
+            return False
+
+    @property
+    def running(self) -> bool:
+        return self._thread is not None and self._thread.is_alive()
+
+    def start(self, on_done=None) -> bool:
+        if self.running or time.time() - self._failed_at < MODEL_RETRY_SEC:
+            return False
+        self._thread = threading.Thread(target=self._run, args=(on_done,), name="stems-model-download", daemon=True)
+        self._thread.start()
+        return True
+
+    def _run(self, on_done):
+        import urllib.request
+        dest = self.target()
+        part = dest + ".part"
+        ok = False
+        try:
+            _below_normal_priority()
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            have = os.path.getsize(part) if os.path.isfile(part) else 0
+            if have > self.size:
+                os.remove(part)
+                have = 0
+            self.progress = have / self.size
+            if have < self.size:
+                req = urllib.request.Request(self.url, headers={"User-Agent": "AITOMIX", "Range": f"bytes={have}-"})
+                with urllib.request.urlopen(req, timeout=30) as r:
+                    if have and r.status != 206:     # server ignored the range: start over
+                        have = 0
+                    with open(part, "ab" if have else "wb") as f:
+                        while True:
+                            block = r.read(1 << 20)
+                            if not block:
+                                break
+                            f.write(block)
+                            have += len(block)
+                            self.progress = min(1.0, have / self.size)
+            h = hashlib.sha256()
+            with open(part, "rb") as f:
+                for block in iter(lambda: f.read(1 << 22), b""):
+                    h.update(block)
+            if os.path.getsize(part) != self.size or h.hexdigest() != self.sha256:
+                os.remove(part)
+                raise RuntimeError("model download corrupted (size/SHA-256 mismatch)")
+            os.replace(part, dest)
+            self.error = ""
+            ok = True
+            print("[stems] AI model downloaded")
+        except Exception as e:
+            self.error = str(e)
+            self._failed_at = time.time()
+            print(f"[stems] model download failed: {e}")
+        finally:
+            self.progress = -1.0
+        if on_done:
+            on_done(ok)
+
+
 class StemManager(QObject):
     """Runs the stem jobs for both decks. One AI separation at a time (newest load first)."""
 
@@ -161,6 +251,8 @@ class StemManager(QObject):
         self.use_process = self.DEFAULT_USE_PROCESS  # Demucs in a child process (False: in a thread)
         self.provider = ""
         self._worker = None
+        self.model = ModelDownloader()
+        self.allow_download = True        # off in the self-test
 
     # ---- public ----
     def track_loaded(self, chan: int):
@@ -174,7 +266,8 @@ class StemManager(QObject):
 
         def quick():
             _below_normal_priority()
-            cached = self.cache.load(path, len(samples)) if self.ai_enabled else None
+            # in-memory sources (YouTube) never leave anything on disk: no stem cache
+            cached = self.cache.load(path, len(samples)) if self.ai_enabled and not is_stream_path(path) else None
             if cached is not None:
                 if deck.set_stems(cached, "ai", load_id):
                     self.changed.emit(chan)
@@ -182,15 +275,33 @@ class StemManager(QObject):
             eq = compute_eq_stems(samples, cancel)
             if eq is not None and not cancel.is_set() and deck.set_stems(eq, "eq", load_id):
                 self.changed.emit(chan)
-            if self.ai_enabled and not cancel.is_set() and demucs_available():
-                with self._ai_cv:
-                    if chan in self._ai_queue:
-                        self._ai_queue.remove(chan)
-                    self._ai_queue.insert(0, chan)
-                    self._ai_cv.notify()
-                self._ensure_ai_thread()
+            if self.ai_enabled and not cancel.is_set():
+                if demucs_available():
+                    self._queue_ai(chan)
+                elif self.allow_download and self.model.needed():
+                    if self.model.start(self._model_ready):
+                        self.changed.emit(chan)
 
         threading.Thread(target=quick, name=f"stems-eq-{chan}", daemon=True).start()
+
+    def _queue_ai(self, chan: int):
+        with self._ai_cv:
+            if chan in self._ai_queue:
+                self._ai_queue.remove(chan)
+            self._ai_queue.insert(0, chan)
+            self._ai_cv.notify()
+        self._ensure_ai_thread()
+
+    def _model_ready(self, ok: bool):
+        """Model download finished: separate the songs already on the decks."""
+        for chan, d in self.engine.decks.items():
+            if ok and self.ai_enabled and d.samples is not None and d.stem_source == "eq" and demucs_available():
+                self._queue_ai(chan)
+            self.changed.emit(chan)
+
+    @property
+    def download_progress(self) -> float:
+        return self.model.progress
 
     def stop(self):
         for ev in self._cancel.values():
@@ -353,6 +464,7 @@ class StemManager(QObject):
                 self.changed.emit(chan)
             print(f"[stems] deck {chan}: AI stems in {time.time() - t0:.1f} s")
             try:
-                self.cache.save(path, stems)
+                if not is_stream_path(path):
+                    self.cache.save(path, stems)
             except Exception as e:
                 self.last_error = str(e)

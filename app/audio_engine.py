@@ -17,6 +17,21 @@ OUTPUT_LATENCY = 0.03     # requested device latency in seconds
 GIL_SWITCH_INTERVAL = 0.0005
 
 
+# In-memory sources ("scheme:id" paths, e.g. youtube:<id>): scheme -> resolver(path)
+# returning (encoded audio bytes, {"title", "author"}) or None when not in memory.
+_STREAM_RESOLVERS: dict = {}
+
+
+def register_stream_source(scheme: str, resolver):
+    _STREAM_RESOLVERS[scheme] = resolver
+
+
+def is_stream_path(path: str) -> bool:
+    """True for an in-memory source path ('youtube:...'), never for a file (C:\\...)."""
+    scheme, sep, _ = (path or "").partition(":")
+    return bool(sep) and len(scheme) > 1 and scheme in _STREAM_RESOLVERS
+
+
 def decode_audio_file(path: str, excerpt_sec: float | None = None) -> tuple[np.ndarray, dict]:
     """
     Decodes any FFmpeg-supported audio (MP3/WAV/WMA/FLAC/OGG/M4A...) with PyAV into
@@ -24,23 +39,33 @@ def decode_audio_file(path: str, excerpt_sec: float | None = None) -> tuple[np.n
     Corrupt packets are skipped; a file with no decodable audio raises RuntimeError.
     With excerpt_sec, only about that many seconds around the middle are decoded
     (fast path for background BPM analysis).
+    Also decodes in-memory sources (see register_stream_source).
     Returns (samples, metadata_dict).
     """
     meta = {"title": "", "author": "", "path": path}
-    base = os.path.splitext(os.path.basename(path))[0]
-    if " - " in base:
-        parts = base.split(" - ", 1)
-        meta["author"] = parts[0].strip()
-        meta["title"] = parts[1].strip()
+    if is_stream_path(path):
+        res = _STREAM_RESOLVERS[path.partition(":")[0]](path)
+        if res is None:
+            raise RuntimeError(f"Not in memory: {path}")
+        import io
+        data, smeta = res
+        meta["title"], meta["author"] = smeta.get("title", ""), smeta.get("author", "")
+        source = io.BytesIO(data)
     else:
-        meta["title"] = base
-
-    if not os.path.isfile(path):
-        raise RuntimeError(f"File not found: {path}")
+        base = os.path.splitext(os.path.basename(path))[0]
+        if " - " in base:
+            parts = base.split(" - ", 1)
+            meta["author"] = parts[0].strip()
+            meta["title"] = parts[1].strip()
+        else:
+            meta["title"] = base
+        if not os.path.isfile(path):
+            raise RuntimeError(f"File not found: {path}")
+        source = path
 
     chunks: list[np.ndarray] = []
     try:
-        with av.open(path) as container:
+        with av.open(source) as container:
             stream = next((s for s in container.streams if s.type == "audio"), None)
             if stream is None:
                 raise RuntimeError(f"No audio stream in {path}")

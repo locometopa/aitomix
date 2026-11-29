@@ -5,3 +5,4 @@ sounddevice>=0.5
 av>=12
 pylibrb>=0.1.2
 onnxruntime-directml>=1.24  # AI stems (Demucs); plain onnxruntime also works (CPU only)
+yt-dlp>=2026.11  # YouTube source (Opciones -> YouTube)

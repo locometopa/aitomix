@@ -14,6 +14,7 @@ app/            código
   waveview.py     ondas para mezclar (A y B superpuestas, rejilla de beats, fase)
   effects.py      catálogo de efectos (nombre, categoría, parámetros) para el panel Efectos
   fxrack.py       panel Efectos: rack por plato (selector, ON, potenciómetros) + columna de stems
+  youtube.py      YouTube como fuente: búsqueda y carga en memoria (yt-dlp), autoactualización de yt-dlp
   stems.py        stems: rápidos por EQ al cargar, luego IA (Demucs) en segundo plano + caché
   stems_demucs.py separación con Demucs (htdemucs) en ONNX Runtime (GPU DirectML o CPU)
   updater.py      actualizaciones desde GitHub Releases
@@ -28,9 +29,12 @@ tests/          pruebas (python tests/run_all.py)
 
 ### Modelo de stems IA
 
-`assets/models/htdemucs.onnx` pesa 174 MB, más de lo que GitHub admite por fichero, así que
-no se sube. Sin él la app funciona igual pero solo con los stems rápidos. Para regenerarlo
-(crea `.venv-export` con PyTorch solo para exportar; la app no usa PyTorch):
+`assets/models/htdemucs.onnx` pesa 174 MB: no está en git ni dentro del instalador. La app lo
+descarga sola la primera vez que hacen falta los stems IA (de la release `models-v1` de GitHub,
+comprobando tamaño y SHA-256, y continuando si se corta) a `%APPDATA%\AITOMIX\models`;
+mientras tanto hay stems rápidos y el porcentaje sale como «IA ↓ 40%». Desde el código, si
+existe `assets/models/htdemucs.onnx` se usa ese. Para regenerarlo (crea `.venv-export` con
+PyTorch solo para exportar; la app no usa PyTorch):
 
 ```powershell
 py -3.12 -m venv .venv-export
@@ -61,6 +65,20 @@ py -3.12 -m venv .venv-export
   a **IA**. Quedan en caché en `%APPDATA%\AITOMIX\stems` (máx. 3 GB). Opciones → *Stems IA*:
   Activo (GPU con DirectML, o CPU si no hay) / Solo CPU / Inactivo. Demucs corre en un
   proceso aparte para no cortar nunca el audio.
+
+## YouTube
+
+Desactivado por defecto: Opciones → *YouTube: Activo*. En la pestaña Buscar aparecen los
+botones *Mi música / YouTube*; en YouTube se escribe y se pulsa Enter. Doble clic, clic
+derecho → plato A/B, o arrastrar un resultado a un plato lo carga: el audio se baja a la
+memoria (unos segundos) y no se escribe ningún archivo; los stems de esas canciones tampoco
+se guardan en la caché. Las últimas canciones (hasta 250 MB) quedan en memoria mientras la
+app está abierta.
+
+Usa [yt-dlp](https://github.com/yt-dlp/yt-dlp). YouTube cambia a menudo; cuando una búsqueda
+falla, la app baja la última versión de yt-dlp de PyPI (comprobando su SHA-256) a
+`%APPDATA%\AITOMIX\yt-dlp` y la usa al volver a abrirse (también lo mira en segundo plano cada
+3 días). Sacar el audio de YouTube va contra sus condiciones de uso: es para uso personal.
 
 Datos del usuario: ajustes en el registro (`HKCU\Software\AtomixMP3Replica`), caché de BPM
 y descargas en `%APPDATA%\AITOMIX`. Ni las actualizaciones ni la desinstalación los borran.

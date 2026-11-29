@@ -437,6 +437,7 @@ class StemPadWidget(QWidget):
         self.theme = theme or FxTheme()
         self.labels = {k: lbl for k, lbl, _ in STEM_PAD}
         self.status_text = {"eq": "EQ", "ai": "IA"}
+        self.model_progress = lambda: -1.0    # AI model download (set by the main window)
         self._state = None
         self._hover = None
         self.setFixedWidth(self.PAD_W)
@@ -487,8 +488,10 @@ class StemPadWidget(QWidget):
         chan, key = h
         d = self.engine.decks[chan]
         if event.button() == Qt.MouseButton.RightButton:
+            # solo this part; right-click again on the soloed part = all parts back (reset)
+            solo = d.stem_on[key] and not any(on for k, on in d.stem_on.items() if k != key)
             for k in d.stem_on:
-                d.set_stem(k, k == key)
+                d.set_stem(k, solo or k == key)
         elif event.button() == Qt.MouseButton.LeftButton:
             d.toggle_stem(key)
         self.tick()
@@ -516,7 +519,7 @@ class StemPadWidget(QWidget):
 
     def tick(self):
         state = tuple((d.stems is not None, d.stem_source, round(d.stem_progress, 2), tuple(d.stem_on.values()))
-                      for d in (self.engine.decks[1], self.engine.decks[2]))
+                      for d in (self.engine.decks[1], self.engine.decks[2])) + (round(self.model_progress(), 2),)
         if state != self._state:
             self._state = state
             self.update()
@@ -526,6 +529,9 @@ class StemPadWidget(QWidget):
             return None
         if d.stem_progress >= 0:
             return f"IA {int(d.stem_progress * 100)}%", QColor("#FFD400")
+        mp = self.model_progress()
+        if mp >= 0 and d.stem_source != "ai":
+            return f"IA ↓{int(mp * 100)}%", QColor("#FFD400")
         if d.stem_source:
             return (self.status_text.get(d.stem_source, ""),
                     QColor("#38D39F") if d.stem_source == "ai" else QColor(self.theme.dim))

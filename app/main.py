@@ -1,3 +1,4 @@
+import importlib
 import json
 import math
 import threading
@@ -24,7 +25,8 @@ from PySide6.QtGui import (
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication, QWidget, QMessageBox, QLineEdit, QAbstractSpinBox, QToolTip, QProgressDialog
 
-from audio_engine import AudioEngine, SAMPLE_RATE, list_output_devices
+from audio_engine import AudioEngine, SAMPLE_RATE, list_output_devices, is_stream_path
+import youtube
 from stems import StemManager
 from waveview import WaveformView
 from i18n_shortcuts import LanguagePack
@@ -83,8 +85,15 @@ class AtomixMP3Window(QWidget):
         self.engine = AudioEngine()
         self.engine.start()
         self.stems = StemManager(self.engine, self)
+        self.stems.allow_download = not selftest   # the build's self-test never downloads the model
+        # YouTube songs are fetched into memory in the background, then loaded like a file
+        self.yt_loader = youtube.Loader(self)
+        self.yt_loader.progress.connect(self._on_yt_progress)
+        self.yt_loader.done.connect(lambda path, chan: self.load_track_to_deck(path, chan, force=True))
+        self.yt_loader.failed.connect(self._on_yt_failed)
         self.stems.changed.connect(lambda _chan: self.update())
         self.wave_view = WaveformView(self.engine)
+        self.wave_view.model_progress = lambda: self.stems.download_progress
         self._scratch_chan = 1
 
         # UI State
@@ -117,6 +126,7 @@ class AtomixMP3Window(QWidget):
 
         # Embedded Browser Panels inside <browser> rect
         self.panels = AtomixBrowserPanels(self.engine, self.lang, assets_dir, self.skin.browser, self)
+        self.panels.stem_pad.model_progress = lambda: self.stems.download_progress
         self.panels.setGeometry(self.skin.browser.x, self.skin.browser.y, self.skin.browser.w, self.skin.browser.h)
         self.panels.load_track.connect(self.load_track_to_deck)
         self.panels.skin_changed.connect(self.load_skin)
@@ -463,6 +473,15 @@ class AtomixMP3Window(QWidget):
                 "Security", "Una canción está sonando en este plato.\n¿Está seguro que quiere pararla?"
             ):
                 return
+        if is_stream_path(path) and youtube.video_id(path) not in youtube.STORE:
+            # not in memory yet: fetch it first (this deck keeps playing meanwhile)
+            if not self.panels.opt_youtube:
+                return
+            d.error_msg = extra_string(self.lang, "YtLoading")
+            self.yt_loader.load(path, chan)
+            self.update()
+            return
+        self.yt_loader.cancel(chan)      # the newest request for this deck wins
         try:
             d.load(path, auto_gain_enabled=self.engine.auto_gain)
         except Exception as e:
@@ -478,6 +497,18 @@ class AtomixMP3Window(QWidget):
             d.pitch = 0.5
         self.panels.note_played(path)
         self.stems.track_loaded(chan)
+        self.update()
+
+    def _on_yt_progress(self, chan: int, frac: float):
+        d = self.engine.decks[chan]
+        d.error_msg = f"{extra_string(self.lang, 'YtLoading')} {int(frac * 100)}%"
+        self.update()
+
+    def _on_yt_failed(self, path: str, chan: int, kind: str):
+        msg = extra_string(self.lang, {"network": "YtErrNetwork", "unavailable": "YtErrUnavailable",
+                                            "updated": "YtErrUpdated"}.get(kind, "YtErrFailed"))
+        self.engine.decks[chan].error_msg = msg
+        self.panels.set_yt_status(msg)
         self.update()
 
     # ---------- Slider Value Accessors ----------
@@ -1080,16 +1111,21 @@ class AtomixMP3Window(QWidget):
 
     # ---------- Drag & Drop (from Browser or Windows Explorer onto Deck 1 / Deck 2) ----------
     def dragEnterEvent(self, event: QDragEnterEvent):
-        if event.mimeData().hasUrls():
+        md = event.mimeData()
+        if md.hasUrls() or (md.hasText() and is_stream_path(md.text())):
             event.acceptProposedAction()
 
     def dropEvent(self, event: QDropEvent):
-        urls = event.mimeData().urls()
-        if not urls:
-            return
-        path = urls[0].toLocalFile()
-        if not path.lower().endswith(AUDIO_EXTS):
-            return
+        md = event.mimeData()
+        if md.hasText() and is_stream_path(md.text()):
+            path = md.text()                 # a YouTube result
+        else:
+            urls = md.urls()
+            if not urls:
+                return
+            path = urls[0].toLocalFile()
+            if not path.lower().endswith(AUDIO_EXTS):
+                return
         pt = event.position().toPoint()
         for dz in self.skin.dropzones:
             hit = False
@@ -1103,7 +1139,7 @@ class AtomixMP3Window(QWidget):
                     self.load_track_to_deck(path, 1)
                 elif dz.chan == "2":
                     self.load_track_to_deck(path, 2)
-                elif dz.chan == "playlist":
+                elif dz.chan == "playlist" and not is_stream_path(path):
                     self.panels.add_to_playlist(path)
                 event.acceptProposedAction()
                 return
@@ -1378,8 +1414,18 @@ def _selftest(app) -> int:
             "stems": stems_info,
             "stems_error": win.stems.last_error,
         }
+        # YouTube source: yt-dlp and its YouTube extractor must be in the bundle (no network needed)
+        try:
+            ytm = youtube._ytdlp()
+            importlib.import_module("yt_dlp.extractor.youtube")
+            checks["youtube"] = f"yt-dlp {ytm.version.__version__}"
+            yt_ok = True
+        except Exception as ex:
+            checks["youtube"] = f"missing ({ex})"
+            yt_ok = False
         report = [f"{k}: {v}" for k, v in checks.items()]
-        code = 0 if checks["assets"] and checks["decks_loaded"] and checks["audio_running"] and ai_ok is not False else 1
+        code = 0 if (checks["assets"] and checks["decks_loaded"] and checks["audio_running"] and ai_ok is not False
+                     and yt_ok) else 1
         win.panels.opt_security = "None"
         win.close()
     except Exception:  # report, never hang

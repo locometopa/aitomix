@@ -1,6 +1,7 @@
 # PyInstaller spec Ã¢â‚¬â€ one-folder build (fast start; the installer ships the folder).
 # Built by installer/build.ps1:  pyinstaller --noconfirm --clean installer/aitomix.spec
 import os
+from PyInstaller.utils.hooks import collect_submodules
 
 ROOT = os.path.abspath(os.path.join(SPECPATH, ".."))
 APP = os.path.join(ROOT, "app")
@@ -18,17 +19,25 @@ QT_EXCLUDES = [
     "PySide6.QtDBus", "PySide6.QtStateMachine", "PySide6.QtUiTools",
 ]
 
+# assets/ without models/: the AI stems model (174 MB) is downloaded by the app on first use
+ASSETS = os.path.join(ROOT, "assets")
+ASSET_DATAS = [(os.path.join(ASSETS, n), os.path.join("assets", n) if os.path.isdir(os.path.join(ASSETS, n)) else "assets")
+               for n in os.listdir(ASSETS) if n != "models"]
+
 a = Analysis(
     [os.path.join(APP, "main.py")],
     pathex=[APP],
-    datas=[(os.path.join(ROOT, "assets"), "assets")],
+    datas=ASSET_DATAS,
     # stems_demucs / onnxruntime are imported lazily (only when AI stems run)
-    hiddenimports=["pylibrb.pylibrb_ext", "stems_demucs", "onnxruntime"],
+    # yt_dlp: YouTube source (its extractors are imported dynamically)
+    hiddenimports=["pylibrb.pylibrb_ext", "stems_demucs", "onnxruntime", "youtube"] + collect_submodules("yt_dlp"),
     excludes=QT_EXCLUDES + ["tkinter", "matplotlib", "pandas", "IPython", "pytest"],
     noarchive=False,
     # scipy.stats fails when PyInstaller pre-compiles it (NameError 'obj' in _distn_infrastructure);
     # shipping scipy as .py lets Python compile it at runtime exactly as when run from source.
-    module_collection_mode={'scipy': 'py'},
+    # yt_dlp as plain .py files on disk: a newer copy downloaded to %APPDATA% (youtube.py) can then
+    # take precedence through sys.path (modules inside the archive would always win).
+    module_collection_mode={'scipy': 'py', 'yt_dlp': 'py'},
 )
 pyz = PYZ(a.pure)
 exe = EXE(

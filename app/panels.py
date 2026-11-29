@@ -50,6 +50,7 @@ from version import APP_NAME, UPDATE_REPO, __version__
 from shortcuts import ShortcutConfigDialog
 from effects import EFFECTS, DEFAULT_SLOTS
 from fxrack import FxRack, FxTheme, StemPadWidget
+import youtube
 
 AUDIO_EXTS = (".mp3", ".wav", ".wma", ".flac", ".ogg", ".m4a")
 CHROMA_RGB = (140, 98, 57)
@@ -575,10 +576,41 @@ _EXTRA_STRINGS = {
     "StemDrums": {"Español": "BAT", "English": "DRM", "Français": "BAT", "German": "DRM"},
     "StemBass": {"Español": "BAJ", "English": "BAS", "Français": "BAS", "German": "BASS"},
     "StemOther": {"Español": "RES", "English": "OTH", "Français": "AUT", "German": "REST"},
-    "StemTip": {"Español": "Clic: quitar/poner esta parte · Clic derecho: solo esta parte · Doble clic en A/B: todas",
-                "English": "Click: mute/unmute this part · Right-click: solo this part · Double-click A/B: all parts",
-                "Français": "Clic : couper/remettre · Clic droit : solo · Double-clic sur A/B : toutes",
-                "German": "Klick: Teil stumm/an · Rechtsklick: nur dieser Teil · Doppelklick auf A/B: alle"},
+    "OptYouTube": {"Español": "YouTube", "English": "YouTube", "Français": "YouTube", "German": "YouTube"},
+    "SrcLocal": {"Español": "Mi música", "English": "My music", "Français": "Ma musique", "German": "Meine Musik"},
+    "SrcYouTube": {"Español": "YouTube", "English": "YouTube", "Français": "YouTube", "German": "YouTube"},
+    "YtHint": {"Español": "Escribe y pulsa Enter para buscar en YouTube", "English": "Type and press Enter to search YouTube",
+               "Français": "Tapez et appuyez sur Entrée pour chercher sur YouTube",
+               "German": "Eingeben und Enter drücken, um YouTube zu durchsuchen"},
+    "YtSearching": {"Español": "Buscando en YouTube…", "English": "Searching YouTube…",
+                    "Français": "Recherche sur YouTube…", "German": "Suche auf YouTube…"},
+    "YtResults": {"Español": "%d resultados · doble clic o arrastra a un plato",
+                  "English": "%d results · double-click or drag to a deck",
+                  "Français": "%d résultats · double-clic ou glisser sur une platine",
+                  "German": "%d Ergebnisse · Doppelklick oder auf ein Deck ziehen"},
+    "YtNone": {"Español": "Sin resultados", "English": "No results", "Français": "Aucun résultat", "German": "Keine Ergebnisse"},
+    "YtLoading": {"Español": "YouTube: cargando", "English": "YouTube: loading", "Français": "YouTube : chargement",
+                  "German": "YouTube: lädt"},
+    "YtErrNetwork": {"Español": "Sin conexión con YouTube", "English": "Can't reach YouTube",
+                     "Français": "YouTube injoignable", "German": "YouTube nicht erreichbar"},
+    "YtErrFailed": {"Español": "YouTube no responde como se esperaba (yt-dlp sin actualizar)",
+                    "English": "YouTube didn't answer as expected (yt-dlp not updated)",
+                    "Français": "YouTube ne répond pas comme prévu", "German": "YouTube antwortet nicht wie erwartet"},
+    "YtErrUnavailable": {"Español": "Vídeo no disponible (privado, con edad o bloqueado)",
+                         "English": "Video not available (private, age-restricted or blocked)",
+                         "Français": "Vidéo indisponible", "German": "Video nicht verfügbar"},
+    "YtErrUpdated": {"Español": "yt-dlp actualizado: reinicia AITOMIX para usar YouTube",
+                     "English": "yt-dlp updated: restart AITOMIX to use YouTube",
+                     "Français": "yt-dlp mis à jour : redémarrez AITOMIX", "German": "yt-dlp aktualisiert: AITOMIX neu starten"},
+    "YtOpen": {"Español": "Abrir en YouTube", "English": "Open on YouTube", "Français": "Ouvrir sur YouTube",
+               "German": "Auf YouTube öffnen"},
+    "YtMissing": {"Español": "Falta yt-dlp", "English": "yt-dlp missing", "Français": "yt-dlp manquant",
+                  "German": "yt-dlp fehlt"},
+    "ColDuration": {"Español": "Duración", "English": "Length", "Français": "Durée", "German": "Länge"},
+    "StemTip": {"Español": "Clic: quitar/poner esta parte · Clic derecho: solo esta parte (otra vez: todas) · Doble clic en A/B: todas",
+                "English": "Click: mute/unmute this part · Right-click: solo this part (again: all) · Double-click A/B: all parts",
+                "Français": "Clic : couper/remettre · Clic droit : solo (encore : toutes) · Double-clic sur A/B : toutes",
+                "German": "Klick: Teil stumm/an · Rechtsklick: nur dieser Teil (nochmal: alle) · Doppelklick auf A/B: alle"},
 }
 
 
@@ -1360,6 +1392,62 @@ class SampleStripWidget(QWidget):
             self.pad.setText(text)
 
 
+class _YtBridge(QObject):
+    result = Signal(int, object, str)     # query id, [YtResult], error kind
+
+
+class YouTubeTable(DraggableTrackTable):
+    """YouTube search results: Title / Author / Length. Double-click or drag onto a deck
+    loads the song into memory; no playlist, BPM edit or file operations."""
+
+    def __init__(self, cd_icon: QIcon, parent=None):
+        super().__init__(cd_icon, parent)
+        self.setColumnCount(3)
+        self.setHorizontalHeaderLabels(["Título", "Autor", "Duración"])
+        self.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        self.setColumnWidth(1, 220)
+        self.setColumnWidth(2, 70)
+
+    def set_results(self, results: list):
+        self.setRowCount(len(results))
+        for r, res in enumerate(results):
+            it0 = QTableWidgetItem(self.cd_icon, res.title)
+            it0.setData(Qt.ItemDataRole.UserRole, res.path)
+            it0.setToolTip(f"{res.author} - {res.title}")
+            self.setItem(r, 0, it0)
+            self.setItem(r, 1, QTableWidgetItem(res.author))
+            it2 = QTableWidgetItem(youtube.fmt_duration(res.duration))
+            it2.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            self.setItem(r, 2, it2)
+
+    def startDrag(self, supportedActions):
+        path = self._selected_path()
+        if not path:
+            return
+        drag = QDrag(self)
+        mime = QMimeData()
+        mime.setText(path)               # "youtube:<id>": the window loads it from memory
+        drag.setMimeData(mime)
+        drag.exec(Qt.DropAction.CopyAction)
+
+    def _on_context_menu(self, pos):
+        path = self._selected_path()
+        if not path:
+            return
+        menu = QMenu(self)
+        a1 = menu.addAction(extra_string(self.lang, "LoadDeck1"))
+        a2 = menu.addAction(extra_string(self.lang, "LoadDeck2"))
+        menu.addSeparator()
+        ao = menu.addAction(extra_string(self.lang, "YtOpen"))
+        act = menu.exec(self.viewport().mapToGlobal(pos))
+        if act == a1:
+            self.load_requested.emit(path, 1)
+        elif act == a2:
+            self.load_requested.emit(path, 2)
+        elif act == ao:
+            webbrowser.open(f"https://www.youtube.com/watch?v={youtube.video_id(path)}")
+
+
 # ---------- Main 6-Panel Container ----------
 
 class AtomixBrowserPanels(QStackedWidget):
@@ -1400,6 +1488,8 @@ class AtomixBrowserPanels(QStackedWidget):
         self.opt_charts = True
         self.opt_waveform = "modern"     # modern (3-band lanes) / classic (AtomixMP3 curves)
         self.opt_ai_stems = "gpu"        # gpu (DirectML, CPU fallback) / cpu / off
+        self.opt_youtube = False         # YouTube as a source in Buscar (off by default)
+        self._search_source = "local"    # local / youtube (Buscar panel)
         self.opt_tooltips = True
         self.opt_multi_instance = False
 
@@ -1952,10 +2042,31 @@ class AtomixBrowserPanels(QStackedWidget):
         self.lbl_search.setStyleSheet("color: #B8B8E0;")
         top.addWidget(self.lbl_search)
         self.search_edit = QLineEdit()
-        self.search_edit.setFixedWidth(360)
-        self.search_edit.textChanged.connect(self._run_search)
+        self.search_edit.setFixedWidth(300)
+        self.search_edit.textChanged.connect(self._on_search_text)
+        self.search_edit.returnPressed.connect(self._on_search_enter)
         top.addWidget(self.search_edit)
-        top.addStretch()
+        top.addSpacing(6)
+        # Source: my music / YouTube (only with Opciones -> YouTube: Activo)
+        self.src_btns = {}
+        for key in ("local", "youtube"):
+            b = QPushButton()
+            b.setCheckable(True)
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.setFixedHeight(20)
+            b.setStyleSheet(
+                "QPushButton { border: 1px solid #535393; border-radius: 3px; padding: 0 10px; color: #B8B8E0;"
+                " background: rgba(24, 24, 58, 195); }"
+                "QPushButton:checked { background: #535393; color: #FFFFFF; }"
+                "QPushButton:hover:!checked { color: #FFFFFF; }")
+            b.clicked.connect(lambda _c=False, k=key: self.set_search_source(k))
+            self.src_btns[key] = b
+            top.addWidget(b)
+        top.addSpacing(8)
+        self.lbl_yt_status = QLabel("")
+        self.lbl_yt_status.setStyleSheet("color: #B8B8E0;")
+        self.lbl_yt_status.setMinimumWidth(10)
+        top.addWidget(self.lbl_yt_status, 1)
         main_col.addLayout(top)
 
         self.search_table = DraggableTrackTable(self.sheet.small_icon_cd())
@@ -1966,7 +2077,17 @@ class AtomixBrowserPanels(QStackedWidget):
         self.search_table.setColumnWidth(2, 260)
         self.search_table.load_requested.connect(self.load_track.emit)
         self.search_table.add_playlist_requested.connect(self.add_to_playlist)
-        main_col.addWidget(self.search_table, 1)
+        self.yt_table = YouTubeTable(self.sheet.small_icon_cd())
+        self.yt_table.load_requested.connect(self.load_track.emit)
+        self.search_stack = QStackedWidget()
+        self.search_stack.addWidget(self.search_table)
+        self.search_stack.addWidget(self.yt_table)
+        main_col.addWidget(self.search_stack, 1)
+        self._yt_results = []
+        self._yt_query_id = 0
+        self._yt_bridge = _YtBridge(self)
+        self._yt_bridge.result.connect(self._on_yt_results)
+        self._apply_youtube_option()
 
         outer.addLayout(main_col, 1)
         self.search_playlist_drawer = self._make_playlist_drawer()
@@ -2025,6 +2146,73 @@ class AtomixBrowserPanels(QStackedWidget):
             os.replace(tmp, self._library_file())
         except OSError:
             pass
+
+    # ---------- YouTube source ----------
+    def _apply_youtube_option(self):
+        on = bool(self.opt_youtube)
+        for b in self.src_btns.values():
+            b.setVisible(on)
+        if not on:
+            self.set_search_source("local")
+        elif youtube.available():
+            youtube.check_for_update_async()
+
+    def set_search_source(self, key: str):
+        if key == "youtube" and not self.opt_youtube:
+            key = "local"
+        self._search_source = key
+        for k, b in self.src_btns.items():
+            b.setChecked(k == key)
+        self.search_stack.setCurrentWidget(self.yt_table if key == "youtube" else self.search_table)
+        yt = key == "youtube"
+        self.search_edit.setPlaceholderText(extra_string(self.lang, "YtHint") if yt else "")
+        self.lbl_yt_status.setText("" if not yt else (
+            "" if youtube.available() else extra_string(self.lang, "YtMissing")))
+        if not yt:
+            self._run_search(self.search_edit.text())
+
+    def set_yt_status(self, text: str):
+        self.lbl_yt_status.setText(text)
+
+    def _on_search_text(self, text: str):
+        if self._search_source == "local":
+            self._run_search(text)
+
+    def _on_search_enter(self):
+        if self._search_source == "youtube":
+            self.search_youtube(self.search_edit.text())
+
+    def search_youtube(self, query: str):
+        if not query.strip():
+            return
+        if not youtube.available():
+            self.set_yt_status(extra_string(self.lang, "YtMissing"))
+            return
+        self._yt_query_id += 1
+        qid = self._yt_query_id
+        self.set_yt_status(extra_string(self.lang, "YtSearching"))
+
+        def run():
+            try:
+                res, err = youtube.search(query), ""
+            except youtube.YouTubeError as e:
+                res, err = [], e.kind
+            except Exception:
+                res, err = [], "failed"
+            self._yt_bridge.result.emit(qid, res, err)
+
+        threading.Thread(target=run, daemon=True, name="yt-search").start()
+
+    def _on_yt_results(self, qid: int, results: list, err: str):
+        if qid != self._yt_query_id:
+            return                        # an older search
+        if err:
+            self.set_yt_status(extra_string(self.lang, {"network": "YtErrNetwork", "updated": "YtErrUpdated"}.get(err, "YtErrFailed")))
+            return
+        self._yt_results = results
+        self.yt_table.set_results(results)
+        self.set_yt_status(extra_string(self.lang, "YtResults") % len(results) if results
+                           else extra_string(self.lang, "YtNone"))
 
     def _run_search(self, query: str):
         words = query.strip().lower().split()
@@ -2225,6 +2413,8 @@ class AtomixBrowserPanels(QStackedWidget):
             ("charts", "Charts", "Charts ", onoff(lambda: self.opt_charts), self._cyc_charts, "Charts"),
             ("tooltips", "ToolTip", "Info-Burbujas ", onoff(lambda: self.opt_tooltips), self._cyc_tooltips, "ToolTip"),
             ("multi", "MultiInstance", "Multi Instancia ", onoff(lambda: self.opt_multi_instance), self._cyc_multi, "MultiInstance"),
+            ("youtube", None, "YouTube ", lambda: (None, ": " + extra_string(
+                self.lang, "StemsGpu" if self.opt_youtube else "StemsOff")), self._cyc_youtube, None),
         ]
         col2 = [
             ("auto_bpm", "AutoPitch", "Auto BPM ", onoff(lambda: e.auto_bpm), self._cyc_autobpm, "AutoPitch"),
@@ -2296,7 +2486,8 @@ class AtomixBrowserPanels(QStackedWidget):
     def _refresh_option_row(self, key: str):
         name_key, name_def, val_fn, tt_key = self._opt_defs[key]
         row = self._opt_rows[key]
-        extra_names = {"updates": "CheckUpdates", "waveform": "OptWaveform", "ai_stems": "OptAiStems"}
+        extra_names = {"updates": "CheckUpdates", "waveform": "OptWaveform", "ai_stems": "OptAiStems",
+                       "youtube": "OptYouTube"}
         name = self.lang.get("Options", name_key, name_def) if name_key else (
             extra_string(self.lang, extra_names[key]) if key in extra_names else name_def)
         row.setName(name.strip())
@@ -2325,6 +2516,11 @@ class AtomixBrowserPanels(QStackedWidget):
 
     def _cyc_waveform(self):
         self.opt_waveform = "classic" if self.opt_waveform == "modern" else "modern"
+        self.options_changed.emit()
+
+    def _cyc_youtube(self):
+        self.opt_youtube = not self.opt_youtube
+        self._apply_youtube_option()
         self.options_changed.emit()
 
     def _cyc_ai_stems(self):
@@ -2368,7 +2564,7 @@ class AtomixBrowserPanels(QStackedWidget):
             "opt_scratch": self.opt_scratch, "opt_mix_start": self.opt_mix_start,
             "opt_mix_end": self.opt_mix_end, "opt_security": self.opt_security,
             "opt_charts": self.opt_charts, "opt_tooltips": self.opt_tooltips,
-            "opt_waveform": self.opt_waveform, "opt_ai_stems": self.opt_ai_stems,
+            "opt_waveform": self.opt_waveform, "opt_ai_stems": self.opt_ai_stems, "opt_youtube": self.opt_youtube,
             "opt_multi_instance": self.opt_multi_instance,
             "master_tempo": e.master_tempo, "pitch_range": e.pitch_range,
             "crossfader_mode": e.crossfader_mode, "eq_enabled": e.eq_enabled,
@@ -2390,6 +2586,9 @@ class AtomixBrowserPanels(QStackedWidget):
         for k, allowed in str_opts.items():
             if s.get(k) in allowed:
                 setattr(self, k, s[k])
+        if isinstance(s.get("opt_youtube"), bool):
+            self.opt_youtube = s["opt_youtube"]
+            self._apply_youtube_option()
         for k in ("opt_charts", "opt_tooltips", "opt_multi_instance"):
             if isinstance(s.get(k), bool):
                 setattr(self, k, s[k])
@@ -2457,6 +2656,13 @@ class AtomixBrowserPanels(QStackedWidget):
         """Re-applies every user-visible string from the current language file."""
         L = self.lang
         col = lambda k, d: L.get("Columns", k, d)
+        for k, b in self.src_btns.items():
+            b.setText(extra_string(L, "SrcLocal" if k == "local" else "SrcYouTube"))
+        self.yt_table.lang = L
+        self.yt_table.setHorizontalHeaderLabels([col("Title", "Título"), col("Author", "Autor"),
+                                                 extra_string(L, "ColDuration")])
+        if self._search_source == "youtube":
+            self.search_edit.setPlaceholderText(extra_string(L, "YtHint"))
         for u in self.fx_cols:
             u._bind()
         for r in self.fx_racks:
