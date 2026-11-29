@@ -44,7 +44,7 @@ w = main.AtomixMP3Window(ASSETS); w.show(); app.processEvents()
 P = w.panels
 tree = P.folder_tree
 roots = {tree.topLevelItem(i).data(0, P._ROLE_ROOT): tree.topLevelItem(i) for i in range(tree.topLevelItemCount())}
-ok(list(roots) == ["Favorites", "Desktop", "MyPC"], f"tree roots: Favoritos, Escritorio, Mi PC ({list(roots)})")
+ok(list(roots) == ["Favorites", "MyLists", "Desktop", "MyPC"], f"tree roots: Favoritos, Mis listas, Escritorio, Mi PC ({list(roots)})")
 ok(roots["Favorites"].text(0) == "Favoritos" and roots["MyPC"].text(0) == "Mi PC", "root names in Spanish")
 pc = roots["MyPC"]
 pc_paths = [pc.child(i).data(0, P._ROLE_PATH) for i in range(pc.childCount())]
@@ -93,8 +93,8 @@ ok(w3.panels.files_table.rowCount() == 1, "start-up opens the first favourite (m
 es = w3.panels.lang_path
 en = os.path.join(ASSETS, "Languages", "English.xml")
 w3.panels.set_language(en)
-r3 = [w3.panels.folder_tree.topLevelItem(i).text(0) for i in range(3)]
-ok(r3 == ["Favorites", "Desktop", "My Computer"], f"roots translated: {r3}")
+r3 = [w3.panels.folder_tree.topLevelItem(i).text(0) for i in range(4)]
+ok(r3 == ["Favorites", "My lists", "Desktop", "My Computer"], f"roots translated: {r3}")
 if es:
     w3.panels.set_language(es)
 

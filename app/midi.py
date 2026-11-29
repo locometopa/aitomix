@@ -253,7 +253,8 @@ class MidiController(QObject):
         self.port_name = ""
         self._in = self._out = None
         self._queue: "queue.Queue[tuple]" = queue.Queue()
-        self.pad_mode = {1: "hotcue", 2: "hotcue"}
+        # the same dict as the window's: a mode chosen on screen shows on the controller and back
+        self.pad_mode = getattr(app, "pad_mode", None) or {1: "hotcue", 2: "hotcue"}
         self.scratch_mode = {1: False, 2: False}
         self._jog_last = {1: 0.0, 2: 0.0}
         self._jog_active = {1: None, 2: None}      # None / "bend" / "scratch"
@@ -468,20 +469,7 @@ class MidiController(QObject):
             w.execute_action(a, target, True)
 
     def _pad(self, chan: int, i: int):
-        w = self.app
-        target = "left" if chan == 1 else "right"
-        mode = self.pad_mode[chan]
-        if mode == "hotcue":
-            w.execute_action(f"hotcue{i + 1}", target)
-        elif mode == "loop":
-            w.execute_action(f"loop{LOOP_PAD_BEATS[i]}", target)
-        elif mode == "sample":
-            w.execute_action(f"sample{(chan - 1) * 4 + i + 1}", target)
-        elif mode == "effect":
-            if i < 3:
-                w.execute_action(f"effect{i + 1}", target)
-            else:
-                w.execute_action("stem_vocals", target)
+        self.app.execute_action(f"pad{i + 1}", "left" if chan == 1 else "right")
 
     def _set_pad_mode(self, chan: int, mode: str):
         if mode not in ("hotcue", "loop", "sample", "effect"):
@@ -542,19 +530,7 @@ class MidiController(QObject):
         return out
 
     def _pad_lit(self, chan: int, d, i: int) -> bool:
-        mode = self.pad_mode[chan]
-        if mode == "hotcue":
-            return d.hotcues[i] is not None
-        if mode == "loop":
-            return d.loop_beats == LOOP_PAD_BEATS[i]
-        if mode == "sample":
-            return self.engine.sample_levels[(chan - 1) * 4 + i] > 0.02
-        if mode == "effect":
-            if i < 3:
-                units = [u for u in getattr(self.app.panels, "fx_cols", []) if u.chan == chan]
-                return i < len(units) and units[i].is_on()
-            return not d.stem_on.get("vocals", True)
-        return False
+        return self.app.pad_lit(chan, i)
 
     def update_leds(self):
         if self._out is None or self.profile is None:

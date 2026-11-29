@@ -1101,6 +1101,7 @@ class AudioEngine(QObject):
         self.decks = {1: Deck(1), 2: Deck(2)}
         self.crossfader = 0.5  # 0.0 = Deck 1, 1.0 = Deck 2
         self.master_gain = 1.0    # master volume (controller MAIN knob)
+        self.taps: list = []      # callables fed a copy of every master block (live broadcast)
         self.pfl_chan: int | None = None   # headphone pre-listen chosen on a controller (None = auto)
         self.crossfader_mode = "Smooth"  # Smooth, Full, Cut
         self.pitch_range = 0.08  # 0.08 (±8%) or 0.34 (±34%)
@@ -1114,6 +1115,9 @@ class AudioEngine(QObject):
         # AutoMix state
         self.automix_active = False
         self._automix_target = 1.0
+        self.automix_stems = False      # 'AutoMix con stems': mix part by part (drums, bass, melody, vocals)
+        self._am_from = self._am_to = 0
+        self._am_start = 0.0
         self.master_level = 0.0  # 0.0..1.0 for live VU meter
 
         # Sampler voices
@@ -1401,11 +1405,42 @@ class AudioEngine(QObject):
         self._automix_target = 1.0 if self.crossfader < 0.5 else 0.0
         target_deck = 2 if self._automix_target > 0.5 else 1
         d = self.decks[target_deck]
+        self._am_to, self._am_from = target_deck, (1 if target_deck == 2 else 2)
+        self._am_start = self.crossfader
+        if self.automix_stems:
+            self._stem_transition(0.0)
         if d.samples is not None and not d.playing:
             if self.auto_bpm:
                 self.magic_sync(target_deck)
             d.playing = True
         self.automix_active = True
+
+    # Stem transition: (progress, deck, stem, on). Incoming starts with drums only.
+    STEM_STEPS = ((0.30, "from", "vocals", False),   # outgoing vocals out early: no vocal clash
+                  (0.35, "from", "bass", False),     # bass swap: one bassline at a time
+                  (0.35, "to", "bass", True),
+                  (0.50, "to", "other", True),
+                  (0.60, "from", "other", False),
+                  (0.70, "to", "vocals", True))
+
+    def _stem_transition(self, p: float):
+        """Sets both decks' stems for automix progress p (0..1)."""
+        inc, out = self.decks.get(self._am_to), self.decks.get(self._am_from)
+        if inc is None or out is None:
+            return
+        want = {("to", k): k == "drums" for k in inc.stem_on}
+        want.update({("from", k): True for k in out.stem_on})
+        for at, who, stem, on in self.STEM_STEPS:
+            if p >= at:
+                want[(who, stem)] = on
+        for (who, stem), on in want.items():
+            (inc if who == "to" else out).set_stem(stem, on)
+
+    def _end_stem_transition(self):
+        for d in (self.decks.get(self._am_to), self.decks.get(self._am_from)):
+            if d is not None:
+                for k in d.stem_on:
+                    d.set_stem(k, True)
 
     def _rec_file_path(self, path: str) -> str:
         """The file actually written while recording: always WAV (MP3 is made on close)."""
@@ -1494,8 +1529,12 @@ class AudioEngine(QObject):
                 self.crossfader = min(self._automix_target, self.crossfader + step)
             else:
                 self.crossfader = max(self._automix_target, self.crossfader - step)
+            if self.automix_stems:
+                self._stem_transition(min(1.0, abs(self.crossfader - self._am_start)))
             if abs(self.crossfader - self._automix_target) < 1e-4:
                 self.automix_active = False
+                if self.automix_stems:
+                    self._end_stem_transition()
 
         g1, g2 = self._xf_gains()
         r1 = self.decks[1].render(frames, self.pitch_range, self.eq_enabled, self.master_tempo)
@@ -1529,6 +1568,8 @@ class AudioEngine(QObject):
         if self.master_gain != 1.0:
             mix *= float(self.master_gain)
         mix = np.tanh(mix).astype(np.float32, copy=False)
+        for tap in tuple(self.taps):
+            tap(mix)
         self._bus = (r1, r2, smp_bus, mix)
         self.master_level = float(min(1.0, np.sqrt(np.mean(mix * mix)) * 2.8))
 

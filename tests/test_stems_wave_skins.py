@@ -344,7 +344,7 @@ ok(bg.value() < 40, f"Moderna: dark panels ({bg.name()})")
 # Party: its own layout, like the controller
 party = parse_atomix_skin(os.path.join(ASSETS, "Skins", "Party.xml"))
 acts = {(bt.action, bt.chan) for bt in party.buttons}
-need = {(a_, c_) for c_ in (1, 2) for a_ in ("hotcue1", "hotcue2", "hotcue3", "hotcue4", "magic", "cue", "play_pause",
+need = {(a_, c_) for c_ in (1, 2) for a_ in ("pad1", "pad2", "pad3", "pad4", "padmode_hotcue", "padmode_loop", "magic", "cue", "play_pause",
                                               "pfl", "load_selected", "select", "loop1", "loop8", "stop")}
 ok(need <= acts and {"menu_files", "menu_config", "mix", "close"} <= {bt.action for bt in party.buttons},
    "Party: pads, SYNC/CUE/PLAY, headphones, LOAD, loops, tabs")
@@ -354,8 +354,8 @@ ok(all(k in sl for k in (("filter", 1), ("filter", 2), ("master", 0), ("head_gai
    "Party: FILTER / MAIN / HEADPHONE knobs, progress bar, vertical pitch faders")
 ok(party.width == 1000 and party.rhythm.w > 900 and not any(x.orientation == "circle" for x in party.sliders),
    f"Party: {party.width}x{party.height}, waveform {party.rhythm.w} px wide, no AtomixMP3 circles")
-pads = sorted((bt for bt in party.buttons if bt.action.startswith("hotcue")), key=lambda bt: (bt.chan, bt.y, bt.x))
-ok([bt.action for bt in pads] == ["hotcue1", "hotcue2", "hotcue3", "hotcue4"] * 2, "Party: pads 1-2 / 3-4 on both decks")
+pads = sorted((bt for bt in party.buttons if bt.action in ("pad1", "pad2", "pad3", "pad4")), key=lambda bt: (bt.chan, bt.y, bt.x))
+ok([bt.action for bt in pads] == ["pad1", "pad2", "pad3", "pad4"] * 2, "Party: pads 1-2 / 3-4 on both decks")
 win.load_skin(os.path.join(ASSETS, "Skins", "Party.xml")); pump(0.1)
 ok(win.skin.name == "AITOMIX Party" and win.width() == 1000, "Party skin loads in the window (1000 px wide)")
 dA = win.engine.decks[1]
@@ -366,7 +366,8 @@ def click_at(x, y, button=Qt.MouseButton.LeftButton):
         ev = QMouseEvent(kind, QPointF(x, y), QPointF(x, y), button, button, Qt.KeyboardModifier.NoModifier)
         (win.mousePressEvent if kind == QEvent.Type.MouseButtonPress else win.mouseReleaseEvent)(ev)
 
-pad = next(bt for bt in party.buttons if bt.action == "hotcue2" and bt.chan == 1)
+pad = next(bt for bt in party.buttons if bt.action == "pad2" and bt.chan == 1)
+win.pad_mode[1] = "hotcue"
 dA.hotcues = [None] * 4; dA.pos = SR * 4.0
 click_at(pad.x + pad.w // 2, pad.y + pad.h // 2)
 ok(dA.hotcues[1] == SR * 4.0 and win._is_button_selected(pad), "Party: pad 2 sets hot cue 2 (lit)")

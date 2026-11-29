@@ -55,6 +55,9 @@ _ACTIONS = [
     *[(f"hotcue{i}", "Play", f"Hot cue {i}", f"Hot cue {i}", True, False) for i in range(1, 5)],
     *[(f"hotcue_clear{i}", "Play", f"Borrar hot cue {i}", f"Delete hot cue {i}", True, False) for i in range(1, 5)],
     ("reloop", "Loop", "Reloop (último loop de la canción)", "Reloop (song's last loop)", True, False),
+    *[(f"pad{i}", "Deck", f"Pad {i} (según el modo)", f"Pad {i} (by pad mode)", True, False) for i in range(1, 5)],
+    *[(f"padmode_{m}", "Deck", f"Modo de pads: {t}", f"Pad mode: {t}", True, False)
+      for m, t in (("hotcue", "Hot Cue"), ("loop", "Loop"), ("sample", "Sample"), ("effect", "Effect"))],
     ("pfl", "Mix", "Escuchar por auriculares", "Headphone pre-listen", True, False),
     ("loop1", "Loop", "Loop de 1 beat", "1 beat loop", True, False),
     ("loop2", "Loop", "Loop de 2 beats", "2 beat loop", True, False),

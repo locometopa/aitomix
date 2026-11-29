@@ -76,8 +76,12 @@ def deck_layout(chan):
     for i in range(4):
         x = col + (i % 2) * 62
         y = 240 + (i // 2) * 40
-        pads[f"hotcue{i + 1}"] = (mb(x, 56), y, 56, 34)
+        pads[f"pad{i + 1}"] = (mb(x, 56), y, 56, 34)
     L["pads"] = pads
+    modes = {}
+    for i, m in enumerate(("hotcue", "loop", "sample", "effect")):
+        modes[f"padmode_{m}"] = (mb(col + i * 30, 28), 225, 28, 12)
+    L["padmodes"] = modes
     loops = {}
     for i, n in enumerate((1, 2, 4, 8)):
         loops[f"loop{n}"] = (mb(col + i * 30, 28), 322, 28, 16)
@@ -211,7 +215,6 @@ def draw_deck_static(p, chan):
     label(p, cx - 20, cy - 8, 40, 16, "A" if chan == 1 else "B", col, 14, True)
     # pad section caption
     px_ = min(b[0] for b in L["pads"].values())
-    label(p, px_, 228, 118, 10, "HOT CUE", DIM, 8)
     label(p, px_, 340, 118, 10, "", DIM, 8)
     # pitch fader slot
     x, y, w, h = L["pitch"]
@@ -332,7 +335,13 @@ def draw_button(p, act, chan, x, y, w, h, state, text=""):
         p.drawEllipse(r.adjusted(1, 1, -1, -1))
         label(p, x, y, w, h, "A" if chan == 1 else "B", QColor("#0B0B0D") if sel else col, 13, True)
         return
-    if act.startswith("hotcue"):                            # red pads
+    if act.startswith("padmode_"):                          # PAD MODE selector
+        names = {"hotcue": "CUE", "loop": "LOOP", "sample": "SMPL", "effect": "FX"}
+        fill = RED if sel else (QColor("#2A1214") if over else QColor("#151518"))
+        rrect(p, x, y, w, h, 3, fill, RED if (sel or over) else EDGE, 1.0)
+        label(p, x, y, w, h, names[act[8:]], QColor("#160606") if sel else (TEXT if over else MUTED), 7, True)
+        return
+    if act.startswith("hotcue") or (act.startswith("pad") and act[3:].isdigit()):   # red pads
         fill = RED if sel else (QColor("#3A1214") if over or down else QColor("#1F0A0B"))
         rrect(p, x, y, w, h, 5, fill, RED.lighter(125) if (over or sel) else RED, 1.5)
         label(p, x + 5, y + 3, 16, 14, act[-1], QColor("#160606") if sel else QColor("#FF8A80"), 11, True,
@@ -432,6 +441,8 @@ def main():
         L = deck_layout(chan)
         buttons.append(("select", chan, *L["select"], ""))
         for act, box in L["pads"].items():
+            buttons.append((act, chan, *box, ""))
+        for act, box in L["padmodes"].items():
             buttons.append((act, chan, *box, ""))
         for act, box in L["loops"].items():
             buttons.append((act, chan, *box, ""))

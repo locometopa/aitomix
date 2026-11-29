@@ -43,6 +43,8 @@ SETTINGS_APP = "AtomixMP3"
 NUDGE_BEND = 0.02        # arrow keys while playing: +-2 % speed while held (fine beat matching)
 NUDGE_STEP_SEC = 0.010   # arrow keys while paused: 10 ms per press / key repeat
 JOG_REV_SEC = 1.8        # a skin jog wheel: one turn = 1.8 s of song (a 33 rpm record)
+PAD_MODES = ("hotcue", "loop", "sample", "effect")
+PAD_LOOP_BEATS = (1, 2, 4, 8)
 INSTANCE_SERVER = f"AtomixMP3Replica-{os.environ.get('USERNAME', 'user')}"
 
 # Skin actions -> <ToolTips> keys in the language files ('Info-Burbujas')
@@ -89,6 +91,7 @@ class AtomixMP3Window(QWidget):
         self.engine.start()
         self.stems = StemManager(self.engine, self)
         self.stems.allow_download = not selftest   # the build's self-test never downloads the model
+        self.pad_mode = {1: "hotcue", 2: "hotcue"}   # pads: hotcue / loop / sample / effect (skin + controller)
         # per-song memory: hot cues, cue, last loop, beat grid, key (restored on load)
         from trackdb import TrackDB
         self.trackdb = TrackDB()
@@ -184,6 +187,36 @@ class AtomixMP3Window(QWidget):
 
         # Global keyboard shortcuts (see eventFilter)
         QApplication.instance().installEventFilter(self)
+
+    def _pad(self, chan: int, i: int):
+        """One of the 4 pads of a deck, by the deck's pad mode (like the controller's PAD MODE)."""
+        d = self.engine.decks[chan]
+        target = "left" if chan == 1 else "right"
+        mode = self.pad_mode.get(chan, "hotcue")
+        if mode == "hotcue":
+            d.hotcue(i)
+        elif mode == "loop":
+            d.set_loop(PAD_LOOP_BEATS[i])
+        elif mode == "sample":
+            self.execute_action(f"sample{(chan - 1) * 4 + i + 1}", target)
+        elif mode == "effect":
+            self.execute_action(f"effect{i + 1}" if i < 3 else "stem_vocals", target)
+
+    def pad_lit(self, chan: int, i: int) -> bool:
+        d = self.engine.decks[chan]
+        mode = self.pad_mode.get(chan, "hotcue")
+        if mode == "hotcue":
+            return d.hotcues[i] is not None
+        if mode == "loop":
+            return d.loop_beats == PAD_LOOP_BEATS[i]
+        if mode == "sample":
+            return self.engine.sample_levels[(chan - 1) * 4 + i] > 0.02
+        if mode == "effect":
+            if i < 3:
+                units = [u for u in self.panels.fx_cols if u.chan == chan]
+                return i < len(units) and units[i].is_on()
+            return not d.stem_on.get("vocals", True)
+        return False
 
     def _reference_key(self) -> str:
         """Key of the song on air (the playing deck; both playing: the crossfader side)."""
@@ -363,6 +396,7 @@ class AtomixMP3Window(QWidget):
         self.engine.stop_recording()
         self.stems.stop()
         self.midi.close()
+        self.panels.broadcaster.stop()
         self.engine.stop()
         self.panels.bpm.shutdown()
         self._remember_tracks()
@@ -679,6 +713,10 @@ class AtomixMP3Window(QWidget):
             return 0 <= i < len(d.hotcues) and d.hotcues[i] is not None
         if b.action == "pfl":
             return self.engine.pfl_chan == b.chan
+        if b.action in ("pad1", "pad2", "pad3", "pad4"):
+            return self.pad_lit(b.chan, int(b.action[-1]) - 1)
+        if b.action.startswith("padmode_"):
+            return self.pad_mode.get(b.chan) == b.action[8:]
         if b.action == "sync":
             o = self.engine.decks[2 if b.chan == 1 else 1]
             pr = self.engine.pitch_range
@@ -1468,6 +1506,10 @@ class AtomixMP3Window(QWidget):
             d.clear_hotcue(int(action[-1]) - 1)
         elif action == "reloop":
             d.reloop()
+        elif action in ("pad1", "pad2", "pad3", "pad4"):
+            self._pad(chan, int(action[-1]) - 1)
+        elif action.startswith("padmode_") and action[8:] in PAD_MODES:
+            self.pad_mode[chan] = action[8:]
         elif action == "pfl":
             e.pfl_chan = None if e.pfl_chan == chan else chan  # headphone pre-listen of this deck
         elif action in ("nudge_back", "nudge_fwd"):

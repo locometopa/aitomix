@@ -617,6 +617,8 @@ _EXTRA_STRINGS = {
     "StemDrums": {"Español": "BATERÍA", "English": "DRUMS", "Français": "BATTERIE", "German": "DRUMS"},
     "StemBass": {"Español": "BAJO", "English": "BASS", "Français": "BASSE", "German": "BASS"},
     "StemOther": {"Español": "MELODÍA", "English": "MELODY", "Français": "MÉLODIE", "German": "MELODIE"},
+    "OptAmStems": {"Español": "AutoMix con stems", "English": "AutoMix with stems",
+                   "Français": "AutoMix avec stems", "German": "AutoMix mit Stems"},
     "OptEqMode": {"Español": "Modo EQ", "English": "EQ mode", "Français": "Mode EQ", "German": "EQ-Modus"},
     "EqModeNormal": {"Español": "Frecuencias", "English": "Frequencies", "Français": "Fréquences", "German": "Frequenzen"},
     "EqModeStems": {"Español": "Stems (graves=bat.+bajo, medios=melodía, agudos=voz)",
@@ -635,7 +637,44 @@ _EXTRA_STRINGS = {
     "WaveOutline": {"Español": "Contorno", "English": "Outline", "Français": "Contour", "German": "Kontur"},
     "WaveHalves": {"Español": "Mitades (A arriba, B abajo)", "English": "Halves (A top, B bottom)",
                    "Français": "Moitiés (A haut, B bas)", "German": "Hälften (A oben, B unten)"},
+    "MyLists": {"Español": "Mis listas", "English": "My lists", "Français": "Mes listes", "German": "Meine Listen"},
+    "NewList": {"Español": "Nueva lista...", "English": "New list...", "Français": "Nouvelle liste...", "German": "Neue Liste..."},
+    "ListName": {"Español": "Nombre de la lista:", "English": "List name:", "Français": "Nom de la liste :", "German": "Name der Liste:"},
+    "AddToList": {"Español": "Añadir a lista", "English": "Add to list", "Français": "Ajouter à la liste", "German": "Zur Liste hinzufügen"},
+    "RemoveFromList": {"Español": "Quitar de «%s»", "English": "Remove from '%s'", "Français": "Retirer de « %s »",
+                       "German": "Aus „%s“ entfernen"},
+    "DeleteList": {"Español": "Borrar lista", "English": "Delete list", "Français": "Supprimer la liste", "German": "Liste löschen"},
+    "DeleteListAsk": {"Español": "¿Borrar la lista «%s»? (las canciones no se borran)",
+                      "English": "Delete the list '%s'? (the songs are kept)",
+                      "Français": "Supprimer la liste « %s » ? (les titres restent)", "German": "Liste „%s“ löschen? (Songs bleiben)"},
+    "AnalyzeAll": {"Español": "Analizar todo", "English": "Analyse all", "Français": "Tout analyser", "German": "Alles analysieren"},
+    "Analyzing": {"Español": "Analizando… %d", "English": "Analysing… %d", "Français": "Analyse… %d", "German": "Analyse… %d"},
+    "AnalyzeTip": {"Español": "Calcula el BPM y el tono de todas las canciones de la biblioteca, en segundo plano",
+                   "English": "Works out BPM and key of every song in the library, in the background",
+                   "Français": "Calcule BPM et tonalité de toute la bibliothèque", "German": "BPM und Tonart der ganzen Bibliothek"},
     "ColKey": {"Español": "Tono", "English": "Key", "Français": "Tonalité", "German": "Tonart"},
+    "BcTitle": {"Español": "Emitir en directo (Icecast)", "English": "Live broadcast (Icecast)",
+                "Français": "Diffusion en direct (Icecast)", "German": "Live-Sendung (Icecast)"},
+    "BcLive": {"Español": "Emitir en directo", "English": "Live broadcast", "Français": "Diffusion en direct", "German": "Live-Sendung"},
+    "BcNotSet": {"Español": "(sin configurar)", "English": "(not set)", "Français": "(non configuré)", "German": "(nicht eingerichtet)"},
+    "BcStart": {"Español": "Emitir", "English": "Go live", "Français": "Diffuser", "German": "Senden"},
+    "BcStop": {"Español": "Parar emisión", "English": "Stop broadcast", "Français": "Arrêter", "German": "Sendung stoppen"},
+    "BcHost": {"Español": "Servidor", "English": "Server", "Français": "Serveur", "German": "Server"},
+    "BcPort": {"Español": "Puerto", "English": "Port", "Français": "Port", "German": "Port"},
+    "BcMount": {"Español": "Punto de montaje", "English": "Mount point", "Français": "Point de montage", "German": "Mountpoint"},
+    "BcUser": {"Español": "Usuario", "English": "User", "Français": "Utilisateur", "German": "Benutzer"},
+    "BcPassword": {"Español": "Contraseña", "English": "Password", "Français": "Mot de passe", "German": "Passwort"},
+    "BcName": {"Español": "Nombre de la emisión", "English": "Stream name", "Français": "Nom du flux", "German": "Name"},
+    "BcBitrate": {"Español": "Calidad (kbps)", "English": "Quality (kbps)", "Français": "Qualité (kbps)", "German": "Qualität (kbps)"},
+    "BcOnAir": {"Español": "● EN DIRECTO  %d:%02d:%02d  ·  %.1f MB enviados", "English": "● ON AIR  %d:%02d:%02d  ·  %.1f MB sent",
+                "Français": "● EN DIRECT  %d:%02d:%02d  ·  %.1f Mo", "German": "● LIVE  %d:%02d:%02d  ·  %.1f MB"},
+    "BcConnecting": {"Español": "Conectando con el servidor…", "English": "Connecting to the server…",
+                     "Français": "Connexion au serveur…", "German": "Verbinde mit dem Server…"},
+    "BcErrAuth": {"Español": "El servidor no acepta el usuario o la contraseña%.0s",
+                  "English": "The server refused the user or password%.0s",
+                  "Français": "Utilisateur ou mot de passe refusé%.0s", "German": "Benutzer oder Passwort abgelehnt%.0s"},
+    "BcError": {"Español": "No se pudo emitir: %s", "English": "Broadcast failed: %s", "Français": "Échec : %s",
+                "German": "Senden fehlgeschlagen: %s"},
     "RecFormat": {"Español": "Formato", "English": "Format", "Français": "Format", "German": "Format"},
     "RecConverting": {"Español": "Convirtiendo a MP3…", "English": "Converting to MP3…",
                       "Français": "Conversion en MP3…", "German": "Umwandlung in MP3…"},
@@ -1296,6 +1335,10 @@ class DraggableTrackTable(QTableWidget):
     load_requested = Signal(str, int)
     add_playlist_requested = Signal(str)
     bpm_edited = Signal(str, float)
+    add_to_list_requested = Signal(str, str)     # path, list name ("" = new list)
+    remove_from_list_requested = Signal(str)
+    list_names = None                            # callable -> list of "Mis listas" names (set by the panel)
+    current_list = ""                            # the list shown in this table, if any
 
     def __init__(self, cd_icon: QIcon, parent=None):
         super().__init__(parent)
@@ -1351,13 +1394,27 @@ class DraggableTrackTable(QTableWidget):
         a1 = menu.addAction(extra_string(self.lang, "LoadDeck1"))
         a2 = menu.addAction(extra_string(self.lang, "LoadDeck2"))
         ap = menu.addAction(extra_string(self.lang, "AddPlaylist"))
+        list_acts = {}
+        a_rm = None
+        if self.list_names is not None:
+            sub = menu.addMenu(extra_string(self.lang, "AddToList"))
+            for name in self.list_names():
+                list_acts[sub.addAction(name)] = name
+            sub.addSeparator()
+            list_acts[sub.addAction(extra_string(self.lang, "NewList"))] = ""
+            if self.current_list:
+                a_rm = menu.addAction(extra_string(self.lang, "RemoveFromList") % self.current_list)
         menu.addSeparator()
         a_bpm = menu.addAction(cm("EditBpm", "Editar Bpm"))
         a_com = menu.addAction(cm("EditComment", "Editar Comentario"))
         a_ren = menu.addAction(cm("Rename", "Renombrar"))
         a_cpy = menu.addAction(cm("CopyTo", "Copiar a") + "...")
         act = menu.exec(self.viewport().mapToGlobal(pos))
-        if act == a1:
+        if act in list_acts:
+            self.add_to_list_requested.emit(path, list_acts[act])
+        elif act is not None and act == a_rm:
+            self.remove_from_list_requested.emit(path)
+        elif act == a1:
             self.load_requested.emit(path, 1)
         elif act == a2:
             self.load_requested.emit(path, 2)
@@ -1845,6 +1902,11 @@ class AtomixBrowserPanels(QStackedWidget):
         self.files_table.load_requested.connect(self.load_track.emit)
         self.files_table.add_playlist_requested.connect(self.add_to_playlist)
         self.files_table.bpm_edited.connect(lambda p, v: self.bpm.set(p, v, manual=True))
+        import crates as _crates
+        for t in (self.files_table,):
+            t.list_names = _crates.names
+            t.add_to_list_requested.connect(self.add_to_list)
+            t.remove_from_list_requested.connect(self._remove_from_current_list)
         self._bpm_tables.append(self.files_table)
         lay.addWidget(self.files_table, 1)
 
@@ -1858,6 +1920,7 @@ class AtomixBrowserPanels(QStackedWidget):
     _ROLE_PATH = Qt.ItemDataRole.UserRole
     _ROLE_LOADED = Qt.ItemDataRole.UserRole + 1
     _ROLE_ROOT = Qt.ItemDataRole.UserRole + 2   # "Favorites" / "Desktop" / "MyPC" on the root nodes
+    _ROLE_LIST = Qt.ItemDataRole.UserRole + 3   # name of a "Mis listas" list
 
     def _add_folder_node(self, parent, label: str, path: str, icon: QIcon | None = None) -> QTreeWidgetItem:
         it = QTreeWidgetItem([label])
@@ -1892,6 +1955,8 @@ class AtomixBrowserPanels(QStackedWidget):
 
         self.fav_root = self._root_node("Favorites", self._favorite_icon())
         self._fill_favorites()
+        self.lists_root = self._root_node("MyLists", self._favorite_icon())
+        self._fill_lists()
 
         desktop = QStandardPaths.writableLocation(SL.DesktopLocation)
         if desktop and os.path.isdir(desktop):
@@ -1920,6 +1985,46 @@ class AtomixBrowserPanels(QStackedWidget):
         root.setHidden(root.childCount() == 0)
         root.setExpanded(True)
 
+    def _fill_lists(self):
+        import crates
+        root = self.lists_root
+        root.takeChildren()
+        for name in crates.names():
+            it = QTreeWidgetItem([name])
+            it.setIcon(0, self.sheet.small_icon_cd())
+            it.setData(0, self._ROLE_LIST, name)
+            it.setToolTip(0, name)
+            root.addChild(it)
+        root.setExpanded(True)
+
+    def show_list(self, name: str):
+        import crates
+        paths = [p for p in crates.load(name) if os.path.isfile(p)]
+        self.files_table.current_list = name
+        self._fill_table_with_paths(self.files_table, paths)
+
+    def add_to_list(self, path: str, name: str = "") -> str:
+        """Adds a song to a list ('' = asks for a new list's name); returns the list name."""
+        import crates
+        if not name:
+            name, ok = QInputDialog.getText(self.window(), extra_string(self.lang, "NewList"),
+                                            extra_string(self.lang, "ListName"))
+            if not ok or not name.strip():
+                return ""
+            name = crates.create(name)
+        crates.add(name, path)
+        self._fill_lists()
+        if self.files_table.current_list == name:
+            self.show_list(name)
+        return name
+
+    def _remove_from_current_list(self, path: str):
+        import crates
+        name = self.files_table.current_list
+        if name:
+            crates.remove(name, path)
+            self.show_list(name)
+
     def _on_folder_expanded(self, item: QTreeWidgetItem):
         if item.data(0, self._ROLE_LOADED):
             return
@@ -1936,8 +2041,13 @@ class AtomixBrowserPanels(QStackedWidget):
             self.unsetCursor()
 
     def _on_folder_clicked(self, item: QTreeWidgetItem, col: int):
+        name = item.data(0, self._ROLE_LIST)
+        if name:
+            self.show_list(name)
+            return
         path = item.data(0, self._ROLE_PATH)
         if path and os.path.isdir(path):
+            self.files_table.current_list = ""
             self._populate_track_table(self.files_table, path)
             self._index_folder(path)
 
@@ -1975,6 +2085,27 @@ class AtomixBrowserPanels(QStackedWidget):
 
     def _on_folder_menu(self, pos):
         it = self.folder_tree.itemAt(pos)
+        if it is not None and (it.data(0, self._ROLE_LIST) or it is getattr(self, "lists_root", None)):
+            import crates
+            menu = QMenu(self)
+            a_new = menu.addAction(extra_string(self.lang, "NewList"))
+            a_del = menu.addAction(extra_string(self.lang, "DeleteList")) if it.data(0, self._ROLE_LIST) else None
+            act = menu.exec(self.folder_tree.viewport().mapToGlobal(pos))
+            if act == a_new:
+                name, ok = QInputDialog.getText(self.window(), extra_string(self.lang, "NewList"),
+                                                extra_string(self.lang, "ListName"))
+                if ok and name.strip():
+                    crates.create(name)
+                    self._fill_lists()
+            elif act is not None and act == a_del:
+                name = it.data(0, self._ROLE_LIST)
+                if QMessageBox.question(self.window(), extra_string(self.lang, "DeleteList"),
+                                        extra_string(self.lang, "DeleteListAsk") % name) == QMessageBox.StandardButton.Yes:
+                    crates.delete(name)
+                    if self.files_table.current_list == name:
+                        self.files_table.current_list = ""
+                    self._fill_lists()
+            return
         path = it.data(0, self._ROLE_PATH) if it is not None else ""
         if not path or not os.path.isdir(path):
             return
@@ -2184,6 +2315,13 @@ class AtomixBrowserPanels(QStackedWidget):
         b_hd.clicked.connect(self._scan_hd_dialog)
         top.addWidget(b_hd)
         top.addSpacing(12)
+        self.btn_analyze = QPushButton()
+        self.btn_analyze.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_analyze.setFixedHeight(20)
+        self.btn_analyze.setStyleSheet(
+            "QPushButton { border: 1px solid #535393; border-radius: 3px; padding: 0 8px; color: #B8B8E0;"
+            " background: rgba(24, 24, 58, 195); } QPushButton:hover { color: #FFFFFF; }")
+        self.btn_analyze.clicked.connect(self.analyze_library)
 
         self.lbl_search = QLabel(self.lang.get("Others", "Search", "Buscar: "))
         self.lbl_search.setStyleSheet("color: #B8B8E0;")
@@ -2209,6 +2347,8 @@ class AtomixBrowserPanels(QStackedWidget):
             b.clicked.connect(lambda _c=False, k=key: self.set_search_source(k))
             self.src_btns[key] = b
             top.addWidget(b)
+        top.addSpacing(6)
+        top.addWidget(self.btn_analyze)
         top.addSpacing(8)
         self.lbl_yt_status = QLabel("")
         self.lbl_yt_status.setStyleSheet("color: #B8B8E0;")
@@ -2227,6 +2367,9 @@ class AtomixBrowserPanels(QStackedWidget):
         self.search_table.setColumnWidth(4, 200)
         self.search_table.setSortingEnabled(True)
         self._bpm_tables.append(self.search_table)
+        import crates as _crates
+        self.search_table.list_names = _crates.names
+        self.search_table.add_to_list_requested.connect(self.add_to_list)
         self.search_table.load_requested.connect(self.load_track.emit)
         self.search_table.add_playlist_requested.connect(self.add_to_playlist)
         self.yt_table = YouTubeTable(self.sheet.small_icon_cd())
@@ -2326,6 +2469,11 @@ class AtomixBrowserPanels(QStackedWidget):
             "" if youtube.available() else extra_string(self.lang, "YtMissing")))
         if not yt:
             self._run_search(self.search_edit.text())
+
+    def analyze_library(self):
+        """BPM + key of every song in the library, in the background (lists fill in as it goes)."""
+        self.bpm.request(list(self.all_indexed_tracks))
+        self._analyzing = True
 
     def set_yt_status(self, text: str):
         self.lbl_yt_status.setText(text)
@@ -2495,6 +2643,29 @@ class AtomixBrowserPanels(QStackedWidget):
         self.lbl_rec_status.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.lbl_rec_status.setStyleSheet("color: #F0F0FF; font-weight: bold;")
         lay.addWidget(self.lbl_rec_status)
+
+        # Live broadcast (Icecast)
+        from broadcast import Broadcaster
+        self.broadcaster = Broadcaster(self.engine)
+        bc_row = QHBoxLayout()
+        bc_row.addStretch()
+        self.row_bc_server = ClickableOptionRow("Emitir en directo", ": (sin configurar)", 136)
+        self.row_bc_server.clicked.connect(self._broadcast_settings)
+        bc_row.addWidget(self.row_bc_server)
+        self.btn_bc = QPushButton()
+        self.btn_bc.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_bc.setFixedHeight(22)
+        self.btn_bc.setStyleSheet(
+            "QPushButton { border: 1px solid #535393; border-radius: 3px; padding: 0 12px; color: #F0F0FF;"
+            " background: rgba(24, 24, 58, 195); font-weight: bold; } QPushButton:hover { color: #FFFF00; }")
+        self.btn_bc.clicked.connect(self._toggle_broadcast)
+        bc_row.addWidget(self.btn_bc)
+        bc_row.addStretch()
+        lay.addLayout(bc_row)
+        self.lbl_bc_status = QLabel("")
+        self.lbl_bc_status.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.lbl_bc_status.setStyleSheet("color: #B8B8E0;")
+        lay.addWidget(self.lbl_bc_status)
         lay.addStretch()
         self.addWidget(w)
 
@@ -2528,6 +2699,61 @@ class AtomixBrowserPanels(QStackedWidget):
     def _toggle_rec_autocut(self):
         self.engine.rec_autocut = not self.engine.rec_autocut
         self._refresh_record_rows()
+
+    def _broadcast_settings(self):
+        """Server, mount point, user and password of the Icecast server (typed here, kept locally)."""
+        from PySide6.QtWidgets import QDialog, QDialogButtonBox, QFormLayout, QLineEdit, QSpinBox, QComboBox
+        b = self.broadcaster
+        dlg = QDialog(self.window())
+        dlg.setWindowTitle(extra_string(self.lang, "BcTitle"))
+        form = QFormLayout(dlg)
+        host, port, mount = QLineEdit(b.host), QSpinBox(), QLineEdit(b.mount)
+        port.setRange(1, 65535); port.setValue(b.port)
+        user, pw, name = QLineEdit(b.user), QLineEdit(b.password), QLineEdit(b.name)
+        pw.setEchoMode(QLineEdit.EchoMode.Password)
+        rate = QComboBox(); rate.addItems(["128", "192", "320"]); rate.setCurrentText(str(b.bitrate))
+        host.setPlaceholderText("ejemplo.radio.net")
+        for key, wdg in (("BcHost", host), ("BcPort", port), ("BcMount", mount), ("BcUser", user),
+                         ("BcPassword", pw), ("BcName", name), ("BcBitrate", rate)):
+            form.addRow(extra_string(self.lang, key), wdg)
+        box = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        box.accepted.connect(dlg.accept); box.rejected.connect(dlg.reject)
+        form.addRow(box)
+        if dlg.exec():
+            b.from_dict({"host": host.text().strip(), "port": port.value(), "mount": mount.text().strip(),
+                         "user": user.text().strip(), "password": pw.text(), "name": name.text().strip(),
+                         "bitrate": int(rate.currentText())})
+            self._refresh_bc_rows()
+            self.options_changed.emit()
+
+    def _refresh_bc_rows(self):
+        b = self.broadcaster
+        self.row_bc_server.setName(extra_string(self.lang, "BcLive"))
+        self.row_bc_server.setValue(f": {b.host}:{b.port}{b.mount}" if b.host else ": " + extra_string(self.lang, "BcNotSet"))
+        self.btn_bc.setText(extra_string(self.lang, "BcStop" if b.active else "BcStart"))
+
+    def _toggle_broadcast(self):
+        b = self.broadcaster
+        if b.active:
+            b.stop()
+        elif not b.host:
+            self._broadcast_settings()
+            if b.host:
+                b.start()
+        else:
+            b.start()
+        self._refresh_bc_rows()
+
+    def _bc_status_text(self) -> str:
+        b = self.broadcaster
+        if b.status == "live":
+            m, s = divmod(int(time.time() - b.started_at), 60)
+            return extra_string(self.lang, "BcOnAir") % (m // 60, m % 60, s, b.bytes_sent / 1048576)
+        if b.status == "connecting":
+            return extra_string(self.lang, "BcConnecting")
+        if b.status == "error":
+            return extra_string(self.lang, "BcErrAuth" if b.error == "auth" else "BcError") % b.error
+        return ""
 
     def _toggle_rec_format(self):
         e = self.engine
@@ -2600,6 +2826,8 @@ class AtomixBrowserPanels(QStackedWidget):
             ("mix_start", "MixStart", "Inicio del AutoMix ", lambda: (self.opt_mix_start, ""), self._cyc_mixstart, "MixStart"),
             ("mix_end", "MixEnd", "Fin del AutoMix ", lambda: (self.opt_mix_end, ""), self._cyc_mixend, "MixEnd"),
             ("mix_len", "MixLength", "Duración del Mix ", self._mixlen_key, self._cyc_mixlen, "MixLength"),
+            ("am_stems", None, "AutoMix con stems ", lambda: (None, ": " + extra_string(
+                self.lang, "StemsGpu" if e.automix_stems else "StemsOff")), self._cyc_am_stems, None),
             ("waveform", None, "Ondas ", lambda: (None, ": " + extra_string(
                 self.lang, "WaveModern" if self.opt_waveform == "modern" else "WaveClassic")), self._cyc_waveform, None),
             ("wave_size", None, "Tamaño de la onda ", lambda: (None, ": " + extra_string(
@@ -2671,7 +2899,7 @@ class AtomixBrowserPanels(QStackedWidget):
         row = self._opt_rows[key]
         extra_names = {"updates": "CheckUpdates", "waveform": "OptWaveform", "ai_stems": "OptAiStems",
                        "youtube": "OptYouTube", "midi": "OptMidi", "wave_size": "OptWaveSize",
-                       "wave_shape": "OptWaveShape", "eq_mode": "OptEqMode"}
+                       "wave_shape": "OptWaveShape", "eq_mode": "OptEqMode", "am_stems": "OptAmStems"}
         name = self.lang.get("Options", name_key, name_def) if name_key else (
             extra_string(self.lang, extra_names[key]) if key in extra_names else name_def)
         row.setName(name.strip())
@@ -2715,6 +2943,10 @@ class AtomixBrowserPanels(QStackedWidget):
         self.fx_theme.stem_labels.update(labels)
         for u in self.fx_cols:
             u.update()
+
+    def _cyc_am_stems(self):
+        self.engine.automix_stems = not self.engine.automix_stems
+        self.options_changed.emit()
 
     def _cyc_eq_mode(self):
         self.opt_eq_mode = "normal" if self.opt_eq_mode == "stems" else "stems"
@@ -2776,14 +3008,14 @@ class AtomixBrowserPanels(QStackedWidget):
             "opt_charts": self.opt_charts, "opt_tooltips": self.opt_tooltips,
             "opt_waveform": self.opt_waveform, "opt_ai_stems": self.opt_ai_stems, "opt_youtube": self.opt_youtube,
             "opt_wave_size": self.opt_wave_size, "opt_wave_shape": self.opt_wave_shape,
-            "opt_eq_mode": self.opt_eq_mode,
+            "opt_eq_mode": self.opt_eq_mode, "automix_stems": e.automix_stems,
             "opt_multi_instance": self.opt_multi_instance,
             "master_tempo": e.master_tempo, "pitch_range": e.pitch_range,
             "crossfader_mode": e.crossfader_mode, "eq_enabled": e.eq_enabled,
             "auto_bpm": e.auto_bpm, "auto_sync": e.auto_sync, "auto_gain": e.auto_gain,
             "auto_pitch_reset": e.auto_pitch_reset, "mix_length_sec": e.mix_length_sec,
             "rec_autostart": e.rec_autostart, "rec_autocut": e.rec_autocut, "rec_path": self.rec_path,
-            "rec_format": e.rec_format,
+            "rec_format": e.rec_format, "broadcast": self.broadcaster.to_dict(),
             "fx_slots": [c.effect for c in self.fx_cols],
             "playlist": list(self.playlist),
             "favorites": list(self.favorites),
@@ -2809,7 +3041,7 @@ class AtomixBrowserPanels(QStackedWidget):
             if isinstance(s.get(k), bool):
                 setattr(self, k, s[k])
         for k in ("master_tempo", "eq_enabled", "auto_bpm", "auto_sync", "auto_gain", "auto_pitch_reset",
-                  "rec_autostart", "rec_autocut"):
+                  "rec_autostart", "rec_autocut", "automix_stems"):
             if isinstance(s.get(k), bool):
                 setattr(e, k, s[k])
         if s.get("pitch_range") in (0.08, 0.34):
@@ -2822,6 +3054,8 @@ class AtomixBrowserPanels(QStackedWidget):
             self.rec_path = s["rec_path"]
         if s.get("rec_format") in ("wav", "mp3"):
             e.rec_format = s["rec_format"]
+        self.broadcaster.from_dict(s.get("broadcast") or {})
+        self._refresh_bc_rows()
         self._refresh_rec_rows()
         slots = s.get("fx_slots")
         if isinstance(slots, list) and len(slots) == len(self.fx_cols) and all(x in EFFECTS for x in slots):
@@ -2875,6 +3109,10 @@ class AtomixBrowserPanels(QStackedWidget):
         """Re-applies every user-visible string from the current language file."""
         L = self.lang
         col = lambda k, d: L.get("Columns", k, d)
+        self.btn_analyze.setText(extra_string(L, "AnalyzeAll"))
+        self.btn_analyze.setToolTip(extra_string(L, "AnalyzeTip"))
+        if getattr(self, "lists_root", None) is not None:
+            self.lists_root.setText(0, extra_string(L, "MyLists"))
         for k, b in self.src_btns.items():
             b.setText(extra_string(L, {"local": "SrcLocal", "youtube": "SrcYouTube"}.get(k, "SrcSoundCloud")))
         self.yt_table.lang = L
@@ -2967,6 +3205,16 @@ class AtomixBrowserPanels(QStackedWidget):
     def _on_tick(self):
         for col in self.fx_cols:
             col.tick()
+        if hasattr(self, "broadcaster"):
+            txt = self._bc_status_text()
+            if self.lbl_bc_status.text() != txt:
+                self.lbl_bc_status.setText(txt)
+                self._refresh_bc_rows()
+        if getattr(self, "_analyzing", False):
+            n = self.bpm.pending_count()
+            self.btn_analyze.setText(extra_string(self.lang, "Analyzing") % n if n else extra_string(self.lang, "AnalyzeAll"))
+            if not n:
+                self._analyzing = False
         for i, strip in enumerate(self.sample_strips):
             strip.vu.setLevel(self.engine.sample_levels[i])
         e = self.engine

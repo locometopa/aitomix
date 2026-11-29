@@ -14,7 +14,12 @@ app/            código
   waveview.py     ondas para mezclar (A y B superpuestas, rejilla de beats, fase)
   effects.py      catálogo de efectos (nombre, categoría, parámetros) para el panel Efectos
   fxrack.py       panel Efectos: rack por plato (selector, ON, potenciómetros) + columna de stems
-  youtube.py      YouTube como fuente: búsqueda y carga en memoria (yt-dlp), autoactualización de yt-dlp
+  youtube.py      música online (YouTube, SoundCloud): búsqueda y carga en memoria (yt-dlp), autoactualización
+  keydetect.py    tonalidad (código Camelot) y reglas de mezcla armónica
+  trackdb.py      memoria de cada canción: hot cues, cue, último loop, BPM/rejilla, tonalidad
+  fxdsp.py        efectos Gate, Roll, Bitcrusher, Phaser, Reverb
+  crates.py       "Mis listas" (M3U en %APPDATA%\AITOMIX\lists)
+  broadcast.py    emisión en directo a un servidor Icecast (MP3)
   midi.py         controladores MIDI (WinMM, sin paquetes extra): perfiles, pads, jog, LEDs, aprender
   stems.py        stems: rápidos por EQ al cargar, luego IA (Demucs) en segundo plano + caché
   stems_demucs.py separación con Demucs (htdemucs) en ONNX Runtime (GPU DirectML o CPU)
@@ -72,6 +77,26 @@ py -3.12 -m venv .venv-export
   gráfica integrada + dedicada) usa la de alto rendimiento; tras la primera canción la opción
   muestra «· GPU» o «· CPU» y el nombre de la GPU en su ayuda. Demucs corre en un
   proceso aparte para no cortar nunca el audio.
+
+## Novedades de la 1.0.7
+
+- **SoundCloud** junto a YouTube en Buscar (Opciones → *Música online*). Se descartan los avances de
+  30 s de las canciones de pago (Go+); las demás se cargan enteras en memoria.
+- **Memoria de cada canción**: hot cues, punto de cue, último loop (acción *Reloop*), BPM y rejilla,
+  y tonalidad se guardan solos y vuelven al cargar la canción otra vez.
+- **Tonalidad y mezcla armónica**: cada canción tiene su código Camelot (8A, 9B...), en el plato
+  (`%key` en las skins) y en la columna *Tono* de las listas, que se pone verde con las que
+  combinan con la que suena (negrita = mismo tono). Las listas se ordenan pinchando la cabecera.
+- **Grabar en MP3** (Grabar → *Formato*): graba en WAV y al parar lo convierte a MP3 de 320 kbps.
+- **Efectos nuevos**: Gate (corta a ritmo), Roll (repite un trocito mientras está puesto),
+  Bitcrusher, Phaser y Reverb.
+- **AutoMix con stems** (Opciones): la transición va por partes: entra la batería, se cambian los
+  bajos, luego la melodía y al final la voz, sin que choquen dos voces ni dos bajos.
+- **Biblioteca**: *Analizar todo* (BPM y tono de todas las canciones en segundo plano) y
+  **Mis listas** en el árbol de carpetas (clic derecho en una canción → *Añadir a lista*).
+- **Modos de pad en pantalla** (skin Party): CUE / LOOP / SMPL / FX, compartidos con el controlador.
+- **Emitir en directo** (Grabar): a un servidor Icecast (radio por internet) en MP3 128/192/320 kbps.
+- Icono de AITOMIX en la barra de tareas de Windows.
 
 ## YouTube
 
