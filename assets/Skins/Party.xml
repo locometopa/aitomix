@@ -474,12 +474,12 @@
 	<textzone resetcounter="true"><size width="80" height="16"/><pos x="460" y="164"/><text font="Segoe UI" size="12" weight="bold" color="#FF5A3C" align="center" format="%hour"/><text2 font="Segoe UI" size="12" weight="bold" color="#FF5A3C" align="center" format="%counter"/></textzone>
 	<textzone chan="1"><size width="200" height="16"/><pos x="60" y="166"/><text font="Segoe UI" size="12" weight="bold" color="#9A9AA4" align="left" format="%author"/></textzone>
 	<textzone chan="1"><size width="200" height="20"/><pos x="60" y="184"/><text font="Segoe UI" size="15" weight="bold" color="#F1F1F3" align="left" format="%title"/></textzone>
-	<textzone chan="1" geterrormessage="true"><size width="106" height="44"/><pos x="266" y="165"/><text font="Segoe UI" size="11" weight="bold" color="#C9C9D2" format="%0,0Spent:\nLeft:%44,0%spent\n%left%0,29BPM:%44,29%Lbpm"/></textzone>
+	<textzone chan="1" geterrormessage="true"><size width="106" height="44"/><pos x="266" y="165"/><text font="Segoe UI" size="11" weight="bold" color="#C9C9D2" format="%0,0Spent:\nLeft:%44,0%spent\n%left%0,29BPM:%44,29%Lbpm  %key"/></textzone>
 	<dropzone chan="1" jog="true"><size width="176" height="176"/><pos x="28" y="242"/><mousecircle x="116" y="330" r="88"/></dropzone>
 	<dropzone chan="1"><size width="356" height="50"/><pos x="22" y="162"/></dropzone>
 	<textzone chan="2"><size width="200" height="16"/><pos x="740" y="166"/><text font="Segoe UI" size="12" weight="bold" color="#9A9AA4" align="left" format="%author"/></textzone>
 	<textzone chan="2"><size width="200" height="20"/><pos x="740" y="184"/><text font="Segoe UI" size="15" weight="bold" color="#F1F1F3" align="left" format="%title"/></textzone>
-	<textzone chan="2" geterrormessage="true"><size width="106" height="44"/><pos x="628" y="165"/><text font="Segoe UI" size="11" weight="bold" color="#C9C9D2" format="%0,0Spent:\nLeft:%44,0%spent\n%left%0,29BPM:%44,29%Lbpm"/></textzone>
+	<textzone chan="2" geterrormessage="true"><size width="106" height="44"/><pos x="628" y="165"/><text font="Segoe UI" size="11" weight="bold" color="#C9C9D2" format="%0,0Spent:\nLeft:%44,0%spent\n%left%0,29BPM:%44,29%Lbpm  %key"/></textzone>
 	<dropzone chan="2" jog="true"><size width="176" height="176"/><pos x="796" y="242"/><mousecircle x="884" y="330" r="88"/></dropzone>
 	<dropzone chan="2"><size width="356" height="50"/><pos x="622" y="162"/></dropzone>
 </AtomixSkin>

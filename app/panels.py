@@ -185,20 +185,40 @@ class BpmAnalyzer(QObject):
             return None
         return float(e["bpm"])
 
+    def get_key(self, path: str) -> str:
+        with self._lock:
+            e = self._cache.get(path)
+        if not e or tuple(e.get("stamp", ())) != self._stamp(path):
+            return ""
+        return str(e.get("key", ""))
+
+    def pending_count(self) -> int:
+        with self._lock:
+            return len(self._pending)
+
     def is_manual(self, path: str) -> bool:
         with self._lock:
             e = self._cache.get(path)
         return bool(e and e.get("manual")) and self.get(path) is not None
 
-    def set(self, path: str, bpm: float, manual: bool = False):
+    def set(self, path: str, bpm: float, manual: bool = False, key: str | None = None):
         stamp = self._stamp(path)
         if stamp is None or bpm <= 0:
             return
         with self._lock:
             old = self._cache.get(path)
-            if old and old.get("manual") and not manual and tuple(old.get("stamp", ())) == stamp:
+            same = bool(old) and tuple(old.get("stamp", ())) == stamp
+            if key is None and same:
+                key = old.get("key")
+            if old and old.get("manual") and not manual and same:
+                if key and old.get("key") != key:        # keep the typed BPM, still learn the key
+                    old["key"] = key
+                    self._dirty += 1
+                    self.analyzed.emit(path, float(old["bpm"]))
                 return  # never overwrite a user-entered BPM with a detected one
             self._cache[path] = {"bpm": round(float(bpm), 2), "stamp": list(stamp), "manual": manual}
+            if key:
+                self._cache[path]["key"] = key
             self._dirty += 1
         self.analyzed.emit(path, float(bpm))
 
@@ -209,7 +229,7 @@ class BpmAnalyzer(QObject):
                 if p in self._queued:
                     continue
                 e = self._cache.get(p)
-                if e and tuple(e.get("stamp", ())) == self._stamp(p):
+                if e and tuple(e.get("stamp", ())) == self._stamp(p) and e.get("key"):
                     continue
                 self._pending.appendleft(p)
                 self._queued.add(p)
@@ -229,9 +249,11 @@ class BpmAnalyzer(QObject):
                     samples, _ = decode_audio_file(path, excerpt_sec=60.0)
                     mono = 0.5 * (samples[:, 0] + samples[:, 1])
                     bpm, _ = detect_bpm(mono)
+                    from keydetect import detect_key
+                    key, _ = detect_key(samples)
                 except Exception:
                     continue
-                self.set(path, bpm)
+                self.set(path, bpm, key=key or None)
                 if self._dirty >= 10:
                     self.save()
 
@@ -251,6 +273,25 @@ class BpmAnalyzer(QObject):
         self._stop = True
         self._wake.set()
         self.save()
+
+
+SORT_ROLE = Qt.ItemDataRole.UserRole + 5
+
+
+class SortItem(QTableWidgetItem):
+    """Table cell that sorts by a number (BPM, Camelot key) instead of its text."""
+
+    def __lt__(self, other):
+        a, b = self.data(SORT_ROLE), other.data(SORT_ROLE)
+        if a is not None and b is not None:
+            return float(a) < float(b)
+        return super().__lt__(other)
+
+
+def _key_sort_value(code: str) -> float:
+    from keydetect import parse
+    p = parse(code)
+    return p[0] * 2 + (1 if p[1] == "B" else 0) if p else 999.0
 
 
 class UISpriteSheet:
@@ -594,6 +635,10 @@ _EXTRA_STRINGS = {
     "WaveOutline": {"Español": "Contorno", "English": "Outline", "Français": "Contour", "German": "Kontur"},
     "WaveHalves": {"Español": "Mitades (A arriba, B abajo)", "English": "Halves (A top, B bottom)",
                    "Français": "Moitiés (A haut, B bas)", "German": "Hälften (A oben, B unten)"},
+    "ColKey": {"Español": "Tono", "English": "Key", "Français": "Tonalité", "German": "Tonart"},
+    "RecFormat": {"Español": "Formato", "English": "Format", "Français": "Format", "German": "Format"},
+    "RecConverting": {"Español": "Convirtiendo a MP3…", "English": "Converting to MP3…",
+                      "Français": "Conversion en MP3…", "German": "Umwandlung in MP3…"},
     "OptMidi": {"Español": "Controlador MIDI...", "English": "MIDI controller...",
                 "Français": "Contrôleur MIDI...", "German": "MIDI-Controller..."},
     "OptYouTube": {"Español": "Música online", "English": "Online music", "Français": "Musique en ligne",
@@ -1331,11 +1376,12 @@ class DraggableTrackTable(QTableWidget):
                     self.bpm_edited.emit(path, bpm)
                 else:
                     QMessageBox.warning(self, "BPM", "Introduzca un valor entre 40 y 250.")
-        elif act == a_com and self.columnCount() > 3:
-            cur = self.item(row, 3).text() if self.item(row, 3) else ""
+        elif act == a_com and "comment" in getattr(self, "cols", []):
+            cc = self.cols.index("comment")
+            cur = self.item(row, cc).text() if self.item(row, cc) else ""
             val, ok = QInputDialog.getText(self, "Comentario", "Comentario:", text=cur)
             if ok:
-                self.setItem(row, 3, QTableWidgetItem(val))
+                self.setItem(row, cc, QTableWidgetItem(val))
         elif act == a_ren:
             cur = os.path.basename(path)
             val, ok = QInputDialog.getText(self, "Nombre del fichero", "Nuevo nombre:", text=cur)
@@ -1781,17 +1827,21 @@ class AtomixBrowserPanels(QStackedWidget):
 
         # Center Track Table
         self.files_table = DraggableTrackTable(self.sheet.small_icon_cd())
-        self.files_table.setColumnCount(4)
+        self.files_table.cols = ["title", "author", "bpm", "key", "comment"]
+        self.files_table.setColumnCount(5)
         self.files_table.setHorizontalHeaderLabels([
             self.lang.get("Columns", "Title", "Título"),
             self.lang.get("Columns", "Author", "Autor"),
             self.lang.get("Columns", "Bpm", "Bpm"),
+            extra_string(self.lang, "ColKey"),
             self.lang.get("Columns", "Comment", "Comentario"),
         ])
         self.files_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self.files_table.setColumnWidth(1, 95)
         self.files_table.setColumnWidth(2, 42)
-        self.files_table.setColumnWidth(3, 68)
+        self.files_table.setColumnWidth(3, 38)
+        self.files_table.setColumnWidth(4, 68)
+        self.files_table.setSortingEnabled(True)
         self.files_table.load_requested.connect(self.load_track.emit)
         self.files_table.add_playlist_requested.connect(self.add_to_playlist)
         self.files_table.bpm_edited.connect(lambda p, v: self.bpm.set(p, v, manual=True))
@@ -1968,7 +2018,49 @@ class AtomixBrowserPanels(QStackedWidget):
             pass
         self._fill_table_with_paths(table, files)
 
+    def _bpm_item(self, p: str) -> QTableWidgetItem:
+        bpm = self.bpm.get(p)
+        it = SortItem(f"{bpm:.1f}" if bpm else "")
+        it.setData(SORT_ROLE, float(bpm) if bpm else 9999.0)
+        return it
+
+    def _key_item(self, p: str) -> QTableWidgetItem:
+        code = self.bpm.get_key(p)
+        it = SortItem(code)
+        it.setData(SORT_ROLE, _key_sort_value(code))
+        self._color_key_item(it, code)
+        return it
+
+    def _color_key_item(self, it: QTableWidgetItem, code: str):
+        """Harmonic mixing: green = mixes well with the song on air, bold = same key."""
+        from keydetect import compatible
+        c = compatible(code, getattr(self, "ref_key", "")) if code else 0
+        if c:
+            it.setForeground(QColor("#38D39F"))
+        else:
+            it.setData(Qt.ItemDataRole.ForegroundRole, None)
+        f = it.font()
+        f.setBold(c == 2)
+        it.setFont(f)
+
+    def set_reference_key(self, code: str):
+        """Key of the song on air: the Tono column turns green for the songs that match."""
+        if code == getattr(self, "ref_key", ""):
+            return
+        self.ref_key = code
+        for table in self._bpm_tables:
+            kc = table.cols.index("key") if "key" in getattr(table, "cols", []) else -1
+            if kc < 0:
+                continue
+            for r in range(table.rowCount()):
+                it = table.item(r, kc)
+                if it is not None:
+                    self._color_key_item(it, it.text())
+
     def _fill_table_with_paths(self, table: DraggableTrackTable, paths: list[str], show_path: bool = False):
+        cols = getattr(table, "cols", None) or (["title", "author", "bpm", "comment"][:table.columnCount()])
+        sorting = table.isSortingEnabled()
+        table.setSortingEnabled(False)            # filling a sorted table would shuffle the rows
         table.setRowCount(len(paths))
         cd_ico = self.sheet.small_icon_cd()
         for r, p in enumerate(paths):
@@ -1977,27 +2069,38 @@ class AtomixBrowserPanels(QStackedWidget):
                 author, title = base.split(" - ", 1)
             else:
                 author, title = "", base
-            it0 = QTableWidgetItem(cd_ico, title.strip())
-            it0.setData(Qt.ItemDataRole.UserRole, p)
-            table.setItem(r, 0, it0)
-            table.setItem(r, 1, QTableWidgetItem(author.strip()))
-            if table.columnCount() >= 3:
-                if show_path:
-                    table.setItem(r, 2, QTableWidgetItem(os.path.dirname(p)))
+            for c, kind in enumerate(cols):
+                if kind == "title":
+                    it = QTableWidgetItem(cd_ico, title.strip())
+                    it.setData(Qt.ItemDataRole.UserRole, p)
+                elif kind == "author":
+                    it = QTableWidgetItem(author.strip())
+                elif kind == "bpm":
+                    it = self._bpm_item(p)
+                elif kind == "key":
+                    it = self._key_item(p)
+                elif kind == "path":
+                    it = QTableWidgetItem(os.path.dirname(p))
                 else:
-                    bpm = self.bpm.get(p)
-                    table.setItem(r, 2, QTableWidgetItem(f"{bpm:.1f}" if bpm else ""))
-            if table.columnCount() >= 4:
-                table.setItem(r, 3, QTableWidgetItem(""))
-        if table in self._bpm_tables and not show_path:
+                    it = QTableWidgetItem("")
+                table.setItem(r, c, it)
+        table.setSortingEnabled(sorting)
+        if table in self._bpm_tables and "bpm" in cols:
             self.bpm.request(paths)
 
     def _on_bpm_analyzed(self, path: str, bpm: float):
         for table in self._bpm_tables:
+            cols = getattr(table, "cols", [])
+            sorting = table.isSortingEnabled()
+            table.setSortingEnabled(False)
             for r in range(table.rowCount()):
                 it = table.item(r, 0)
                 if it is not None and it.data(Qt.ItemDataRole.UserRole) == path:
-                    table.setItem(r, 2, QTableWidgetItem(f"{bpm:.1f}"))
+                    if "bpm" in cols:
+                        table.setItem(r, cols.index("bpm"), self._bpm_item(path))
+                    if "key" in cols:
+                        table.setItem(r, cols.index("key"), self._key_item(path))
+            table.setSortingEnabled(sorting)
 
     # ---------- AutoMix playlist hooks (driven by the main window) ----------
     def _on_amix_toggled(self, on: bool):
@@ -2114,11 +2217,16 @@ class AtomixBrowserPanels(QStackedWidget):
         main_col.addLayout(top)
 
         self.search_table = DraggableTrackTable(self.sheet.small_icon_cd())
-        self.search_table.setColumnCount(3)
-        self.search_table.setHorizontalHeaderLabels(["Título", "Autor", "Ruta de Acceso"])
+        self.search_table.cols = ["title", "author", "bpm", "key", "path"]
+        self.search_table.setColumnCount(5)
+        self.search_table.setHorizontalHeaderLabels(["Título", "Autor", "Bpm", "Tono", "Ruta de Acceso"])
         self.search_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        self.search_table.setColumnWidth(1, 210)
-        self.search_table.setColumnWidth(2, 260)
+        self.search_table.setColumnWidth(1, 170)
+        self.search_table.setColumnWidth(2, 42)
+        self.search_table.setColumnWidth(3, 38)
+        self.search_table.setColumnWidth(4, 200)
+        self.search_table.setSortingEnabled(True)
+        self._bpm_tables.append(self.search_table)
         self.search_table.load_requested.connect(self.load_track.emit)
         self.search_table.add_playlist_requested.connect(self.add_to_playlist)
         self.yt_table = YouTubeTable(self.sheet.small_icon_cd())
@@ -2344,10 +2452,13 @@ class AtomixBrowserPanels(QStackedWidget):
         self.row_rec_cut.clicked.connect(self._toggle_rec_autocut)
         self.row_rec_file = ClickableOptionRow("Nombre del fichero", ": atomix_mix.wav", 136)
         self.row_rec_file.clicked.connect(self._pick_rec_file)
+        self.row_rec_fmt = ClickableOptionRow("Formato", ": WAV", 136)
+        self.row_rec_fmt.clicked.connect(self._toggle_rec_format)
 
         opts_col.addWidget(self.row_rec_auto)
         opts_col.addWidget(self.row_rec_cut)
         opts_col.addWidget(self.row_rec_file)
+        opts_col.addWidget(self.row_rec_fmt)
         opts_wrap.addLayout(opts_col)
         opts_wrap.addStretch()
         lay.addLayout(opts_wrap)
@@ -2395,7 +2506,7 @@ class AtomixBrowserPanels(QStackedWidget):
         self.row_rec_cut.setName(o("AutoCut", "División Automática").strip())
         self.row_rec_cut.setValue(on if self.engine.rec_autocut else off)
         self.row_rec_file.setName(o("RecordFile", "Nombre del fichero : ").strip().rstrip(":").strip())
-        self.row_rec_file.setValue(f": {os.path.basename(self.rec_path)}")
+        self._refresh_rec_rows()
         tt = lambda k: self.lang.tooltip("Options", k, "")
         self.row_rec_auto.setToolTip(tt("AutoStart"))
         self.row_rec_cut.setToolTip(tt("AutoCut"))
@@ -2404,7 +2515,8 @@ class AtomixBrowserPanels(QStackedWidget):
 
     def _pick_rec_file(self):
         title = self.lang.get("BrowserTitles", "SaveWav", "Guardar el mix")
-        fn, _ = QFileDialog.getSaveFileName(self, title, self.rec_path, "WavFile (*.wav)")
+        fn, _ = QFileDialog.getSaveFileName(self, title, os.path.join(os.path.dirname(self.rec_path), self._rec_display_name()),
+                                            "Audio (*.mp3 *.wav)")
         if fn:
             self.rec_path = fn
             self._refresh_record_rows()
@@ -2416,6 +2528,23 @@ class AtomixBrowserPanels(QStackedWidget):
     def _toggle_rec_autocut(self):
         self.engine.rec_autocut = not self.engine.rec_autocut
         self._refresh_record_rows()
+
+    def _toggle_rec_format(self):
+        e = self.engine
+        if e.recording or e.rec_waiting:
+            return                                   # not in the middle of a recording
+        e.rec_format = "mp3" if e.rec_format == "wav" else "wav"
+        self._refresh_rec_rows()
+        self.options_changed.emit()
+
+    def _rec_display_name(self) -> str:
+        base = os.path.splitext(os.path.basename(self.rec_path))[0]
+        return base + (".mp3" if self.engine.rec_format == "mp3" else ".wav")
+
+    def _refresh_rec_rows(self):
+        self.row_rec_fmt.setName(extra_string(self.lang, "RecFormat"))
+        self.row_rec_fmt.setValue(": " + ("MP3 320 kbps" if self.engine.rec_format == "mp3" else "WAV"))
+        self.row_rec_file.setValue(f": {self._rec_display_name()}")
 
     def _start_rec(self):
         self.engine.start_recording(self.rec_path)
@@ -2654,6 +2783,7 @@ class AtomixBrowserPanels(QStackedWidget):
             "auto_bpm": e.auto_bpm, "auto_sync": e.auto_sync, "auto_gain": e.auto_gain,
             "auto_pitch_reset": e.auto_pitch_reset, "mix_length_sec": e.mix_length_sec,
             "rec_autostart": e.rec_autostart, "rec_autocut": e.rec_autocut, "rec_path": self.rec_path,
+            "rec_format": e.rec_format,
             "fx_slots": [c.effect for c in self.fx_cols],
             "playlist": list(self.playlist),
             "favorites": list(self.favorites),
@@ -2690,6 +2820,9 @@ class AtomixBrowserPanels(QStackedWidget):
             e.mix_length_sec = s["mix_length_sec"]
         if isinstance(s.get("rec_path"), str) and s["rec_path"]:
             self.rec_path = s["rec_path"]
+        if s.get("rec_format") in ("wav", "mp3"):
+            e.rec_format = s["rec_format"]
+        self._refresh_rec_rows()
         slots = s.get("fx_slots")
         if isinstance(slots, list) and len(slots) == len(self.fx_cols) and all(x in EFFECTS for x in slots):
             per_deck = [slots[:3], slots[3:]]
@@ -2754,8 +2887,10 @@ class AtomixBrowserPanels(QStackedWidget):
         for r in self.fx_racks:
             r.update()
         self.files_table.setHorizontalHeaderLabels(
-            [col("Title", "Título"), col("Author", "Autor"), col("Bpm", "Bpm"), col("Comment", "Comentario")])
-        self.search_table.setHorizontalHeaderLabels([col("Title", "Título"), col("Author", "Autor"), col("Path", "Ruta de Acceso")])
+            [col("Title", "Título"), col("Author", "Autor"), col("Bpm", "Bpm"), extra_string(L, "ColKey"),
+             col("Comment", "Comentario")])
+        self.search_table.setHorizontalHeaderLabels([col("Title", "Título"), col("Author", "Autor"), col("Bpm", "Bpm"),
+                                                     extra_string(L, "ColKey"), col("Path", "Ruta de Acceso")])
         pl_tables = [d._pl_table for d in (self.playlist_drawer, self.search_playlist_drawer)]  # type: ignore
         for t in pl_tables:
             t.setHorizontalHeaderLabels([col("Title", "Título"), col("Author", "Autor")])
@@ -2853,5 +2988,9 @@ class AtomixBrowserPanels(QStackedWidget):
                 tmb = e.rec_total_frames * 4 / (1024 * 1024)
                 self.lbl_rec_status.setText(
                     fmt % (os.path.basename(e.rec_path), *hms(e.rec_frames), mb, *hms(e.rec_total_frames), tmb))
+            elif e.rec_converting > 0:
+                self.lbl_rec_status.setText(extra_string(self.lang, "RecConverting"))
+            elif self.lbl_rec_status.text() == extra_string(self.lang, "RecConverting"):
+                self.lbl_rec_status.setText("")
         except (TypeError, ValueError):
             pass

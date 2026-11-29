@@ -9,6 +9,8 @@ import numpy as np
 import sounddevice as sd
 from pylibrb import RubberBandStretcher, Option as RBOption
 from scipy.signal import lfilter
+
+import fxdsp
 from PySide6.QtCore import QObject, Signal
 
 SAMPLE_RATE = 44100
@@ -109,6 +111,26 @@ def decode_audio_file(path: str, excerpt_sec: float | None = None) -> tuple[np.n
         raise RuntimeError(f"Could not decode {os.path.basename(path)}")
     arr = np.concatenate(chunks, axis=0)
     return np.ascontiguousarray(arr, dtype=np.float32), meta
+
+
+def wav_to_mp3(src: str, dst: str, bitrate: int = 320_000):
+    """Encodes a recorded WAV to MP3 (LAME through PyAV), then deletes the WAV."""
+    with av.open(src) as inp, av.open(dst, "w") as out:
+        st = out.add_stream("libmp3lame", rate=SAMPLE_RATE)
+        st.bit_rate = bitrate
+        st.layout = "stereo"
+        res = av.AudioResampler(format=st.codec_context.format.name, layout="stereo", rate=SAMPLE_RATE)
+        for frame in inp.decode(audio=0):
+            frame.pts = None
+            for f2 in res.resample(frame):
+                for pkt in st.encode(f2):
+                    out.mux(pkt)
+        for f2 in res.resample(None):
+            for pkt in st.encode(f2):
+                out.mux(pkt)
+        for pkt in st.encode(None):
+            out.mux(pkt)
+    os.remove(src)
 
 
 # ---------- Tempo analysis ----------
@@ -425,6 +447,9 @@ class Deck:
         self.pos = 0.0  # float sample index
         self.cue_pos = 0.0
         self.hotcues: list[float | None] = [None] * 4   # controller pads (HOT CUE mode)
+        self.saved_loop: tuple | None = None
+        self.key = ""                    # Camelot code ("8A"), see keydetect.py
+        self.key_name = ""               # "Am"
         self.playing = False
 
         # Controls (normalized 0.0 .. 1.0, center = 0.5)
@@ -485,6 +510,15 @@ class Deck:
         self.fx_filter = False
         self.fx_filter_cutoff = 0.25     # <0.5 low-pass sweep, >0.5 high-pass sweep
         self.fx_filter_reso = 0.4
+        # newer effects (DSP in fxdsp.py)
+        self.fx_gate, self.fx_gate_rate, self.fx_gate_depth = False, 0.4, 0.8
+        self.fx_roll, self.fx_roll_len = False, 0.4
+        self.fx_crush, self.fx_crush_bits, self.fx_crush_down = False, 0.6, 0.3
+        self.fx_phaser, self.fx_phaser_rate, self.fx_phaser_depth = False, 0.2, 0.7
+        self.fx_reverb, self.fx_reverb_size, self.fx_reverb_mix = False, 0.6, 0.5
+        self._roll = fxdsp.Roll()
+        self._phaser = fxdsp.Phaser()
+        self._reverb = fxdsp.Reverb()
         self._filter_coeffs: tuple | None = None
         self._filter_key: tuple | None = None
         self._zi_filter = np.zeros((2, 2), dtype=np.float32)
@@ -588,6 +622,11 @@ class Deck:
         samples, meta = decode_audio_file(path)
         bpm, first_beat, ag, env = analyze_track(samples)
         wave = compute_wave_bands(samples)
+        try:
+            from keydetect import detect_key
+            key, key_name = detect_key(samples)
+        except Exception:
+            key, key_name = "", ""
         with self.lock:
             self.samples = samples
             self.rhythm_env = env
@@ -607,6 +646,8 @@ class Deck:
             self.pos = 0.0
             self.cue_pos = 0.0
             self.hotcues = [None] * 4
+            self.saved_loop = None        # (start sec, beats) restored from the track memory
+            self.key, self.key_name = key, key_name
             self.playing = False
             self.loop_beats = 0
             self.fx_brake = False
@@ -659,6 +700,24 @@ class Deck:
             self.loop_beats = beats
             self.loop_start = self.pos
             self.loop_end = min(len(self.samples) - 1, self.pos + beats * beat_samples)
+            self.saved_loop = (self.loop_start / SAMPLE_RATE, beats)
+
+    def reloop(self):
+        """Brings back the last loop of this song (also one saved from a previous session)."""
+        with self.lock:
+            if self.samples is None:
+                return
+            if self.loop_beats:
+                self.loop_beats = 0
+                return
+            if not self.saved_loop:
+                return
+            start_s, beats = self.saved_loop
+            beat_samples = (60.0 / max(self.bpm, 40.0)) * SAMPLE_RATE
+            self.loop_start = float(start_s) * SAMPLE_RATE
+            self.loop_end = min(len(self.samples) - 1, self.loop_start + int(beats) * beat_samples)
+            self.loop_beats = int(beats)
+            self.pos = self.loop_start
 
     def toggle_overloop(self, enabled: bool):
         with self.lock:
@@ -689,6 +748,18 @@ class Deck:
             return
         with self.lock:
             setattr(self, f"fx_{name}", on)
+            if name == "roll":
+                if on and self.samples is not None:
+                    beat = (60.0 / max(self.bpm, 40.0)) * SAMPLE_RATE
+
+                    def mix(sl):   # the slice as heard now (stems as they are set)
+                        g = None if self.stems is None else np.broadcast_to(self._stem_cur, (sl.stop - sl.start, 4))
+                        return self._mix(sl, g)
+                    self._roll.capture(mix, int(self.pos), len(self.samples), beat, self.fx_roll_len)
+                else:
+                    self._roll.buf = None
+            if name == "reverb" and not on:
+                self._reverb.tail = int(SAMPLE_RATE * 3)
             if name == "echo" and not on:
                 self._echo_tail = int(SAMPLE_RATE * 4)
             if name == "filter" and on:
@@ -888,6 +959,11 @@ class Deck:
             # Over-Loop: a captured slice loops *over* the track, which keeps running underneath
             if self.fx_overloop and self._overloop_buf is not None and len(self._overloop_buf) > 0:
                 out = self._fx_overloop(out, frames, rate)
+            # Loop roll: the captured slice replaces the output while held (the song runs on)
+            if self.fx_roll:
+                rolled = self._roll.process(frames, rate)
+                if rolled is not None:
+                    out = rolled
 
             # 3-band EQ (in 'Modo EQ: Stems' the knobs act on the stems instead, see stem_targets)
             if eq_enabled and not self.eq_stems:
@@ -907,6 +983,17 @@ class Deck:
                 out = self._fx_echo(out, frames)
             elif self._echo_tail > 0:
                 out = self._fx_echo(out, frames, feed_input=False)  # let the echoes ring out
+            if self.fx_gate and self.bpm > 0:
+                bpf = abs(rate) * self.bpm / 60.0 / SAMPLE_RATE
+                out = fxdsp.gate(out, frames, self.beat_phase(), bpf, self.fx_gate_rate, self.fx_gate_depth)
+            if self.fx_crush:
+                out = fxdsp.crush(out, self.fx_crush_bits, self.fx_crush_down)
+            if self.fx_phaser:
+                out = self._phaser.process(out, frames, self.fx_phaser_rate, self.fx_phaser_depth)
+            if self.fx_reverb:
+                out = self._reverb.process(out, self.fx_reverb_size, self.fx_reverb_mix)
+            elif self._reverb.tail > 0:
+                out = self._reverb.process(out, self.fx_reverb_size, self.fx_reverb_mix, feed_input=False)
 
             # Gain & Channel Level
             gain_mult = 2.0 ** ((self.gain - 0.5) * 4.0)
@@ -1073,6 +1160,8 @@ class AudioEngine(QObject):
         self.latency = OUTPUT_LATENCY
         self.wasapi_exclusive = False
         self.cue_volume = 1.0    # pre-listen output level
+        self.rec_format = "wav"        # wav / mp3 (320 kbps, encoded when each file closes)
+        self.rec_converting = 0
         self.cue_mix = 0.0       # 0 = pre-listen deck only, 1 = master only (headphone "cue mix")
         self._cue_stream: sd.OutputStream | None = None
         self._cue_ring = _Ring(SAMPLE_RATE, max_fill=BLOCK_FRAMES * 6)
@@ -1318,7 +1407,33 @@ class AudioEngine(QObject):
             d.playing = True
         self.automix_active = True
 
+    def _rec_file_path(self, path: str) -> str:
+        """The file actually written while recording: always WAV (MP3 is made on close)."""
+        base, ext = os.path.splitext(path)
+        return base + ".wav" if self.rec_format == "mp3" or ext.lower() != ".wav" else path
+
+    def _close_wav(self):
+        """Closes the current recording file; in MP3 mode converts it in the background."""
+        wf, path = self._rec_wf, getattr(self, "_rec_cur_path", "")
+        self._rec_wf = None
+        if wf is None:
+            return
+        wf.close()
+        if self.rec_format == "mp3" and path:
+            dst = os.path.splitext(path)[0] + ".mp3"
+
+            def run():
+                try:
+                    wav_to_mp3(path, dst)
+                except Exception as e:
+                    self.last_error = f"MP3: {e}"
+                finally:
+                    self.rec_converting -= 1
+            self.rec_converting += 1
+            threading.Thread(target=run, name="rec-mp3", daemon=True).start()
+
     def start_recording(self, path: str):
+        path = self._rec_file_path(path)
         with self._rec_lock:
             self.rec_path = path
             self._rec_split_idx = 0
@@ -1333,7 +1448,8 @@ class AudioEngine(QObject):
 
     def _open_wav(self, path: str):
         if self._rec_wf is not None:
-            self._rec_wf.close()
+            self._close_wav()
+        self._rec_cur_path = path
         wf = wave.open(path, "wb")
         wf.setnchannels(2)
         wf.setsampwidth(2)
@@ -1354,9 +1470,7 @@ class AudioEngine(QObject):
         with self._rec_lock:
             self.recording = False
             self.rec_waiting = False
-            if self._rec_wf is not None:
-                self._rec_wf.close()
-                self._rec_wf = None
+            self._close_wav()
 
     def _xf_gains(self) -> tuple[float, float]:
         x = float(np.clip(self.crossfader, 0.0, 1.0))

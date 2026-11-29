@@ -53,6 +53,8 @@ _ACTIONS = [
     ("pitch_reset", "Pitch", "Resetear Pitch", "Reset pitch", True, False),
     ("sync", "Pitch", "Sincronizar (BPM y fase)", "Sync (BPM and phase)", True, False),
     *[(f"hotcue{i}", "Play", f"Hot cue {i}", f"Hot cue {i}", True, False) for i in range(1, 5)],
+    *[(f"hotcue_clear{i}", "Play", f"Borrar hot cue {i}", f"Delete hot cue {i}", True, False) for i in range(1, 5)],
+    ("reloop", "Loop", "Reloop (último loop de la canción)", "Reloop (song's last loop)", True, False),
     ("pfl", "Mix", "Escuchar por auriculares", "Headphone pre-listen", True, False),
     ("loop1", "Loop", "Loop de 1 beat", "1 beat loop", True, False),
     ("loop2", "Loop", "Loop de 2 beats", "2 beat loop", True, False),

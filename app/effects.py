@@ -60,6 +60,10 @@ def _echo_time(v: float) -> str:
     return ("1/4", "1/2", "3/4", "1")[min(3, int(min(v, 0.999) * 4))] + " b"
 
 
+def _pick_txt(seq, v):
+    return seq[min(len(seq) - 1, int(min(v, 0.999) * len(seq)))]
+
+
 def _cutoff(v: float) -> str:
     if abs(v - 0.5) < 0.02:
         return "—"
@@ -89,6 +93,32 @@ EFFECT_LIST = [
         ParamDef("fx_brake_rate", _t("Frenada", "Rate", "Freinage", "Bremse"), 0.5),
     ), _t("Para el plato como un vinilo", "Stops the deck like a turntable", "Arrête la platine comme un vinyle",
           "Stoppt wie ein Plattenspieler")),
+    EffectDef("gate", "Gate", "mod", (
+        ParamDef("fx_gate_rate", _t("Ritmo", "Rate", "Rythme", "Rate"), 0.4,
+                 lambda v: _pick_txt(("1/8", "1/4", "1/2", "1"), v) + " b"),
+        ParamDef("fx_gate_depth", _t("Prof.", "Depth", "Prof.", "Tiefe"), 0.8),
+    ), _t("Corta el volumen a ritmo del beat (trans)", "Chops the volume in time with the beat (trans)",
+          "Coupe le volume au rythme (trans)", "Zerhackt die Lautstärke im Takt")),
+    EffectDef("phaser", "Phaser", "mod", (
+        ParamDef("fx_phaser_depth", _t("Prof.", "Depth", "Prof.", "Tiefe"), 0.7),
+        ParamDef("fx_phaser_rate", _t("Veloc.", "Rate", "Vitesse", "Rate"), 0.2, lambda v: f"{0.05 + 1.95 * v:.2f} Hz"),
+    ), _t("Barrido suave y giratorio", "Soft swirling sweep", "Balayage tournant", "Weicher Dreh-Sweep")),
+    EffectDef("crush", "Bitcrusher", "filter", (
+        ParamDef("fx_crush_bits", _t("Bits", "Bits", "Bits", "Bits"), 0.6, lambda v: f"{16 - 12 * v:.0f} bits"),
+        ParamDef("fx_crush_down", _t("Muestreo", "Rate", "Échant.", "Rate"), 0.3, lambda v: f"÷{1 + int(round(v * 15))}"),
+    ), _t("Sonido de videojuego: menos bits y menos muestras", "Lo-fi: fewer bits and samples",
+          "Lo-fi : moins de bits", "Lo-Fi: weniger Bits")),
+    EffectDef("reverb", "Reverb", "time", (
+        ParamDef("fx_reverb_size", _t("Tamaño", "Size", "Taille", "Größe"), 0.6),
+        ParamDef("fx_reverb_mix", _t("Mezcla", "Mix", "Mix", "Mix"), 0.5),
+    ), _t("Sala / eco ambiente; se apaga suavemente", "Room ambience; fades out smoothly",
+          "Réverbération de salle", "Raumhall, klingt sanft aus")),
+    EffectDef("roll", "Roll", "time", (
+        ParamDef("fx_roll_len", _t("Long.", "Length", "Long.", "Länge"), 0.4,
+                 lambda v: _pick_txt(("1/16", "1/8", "1/4", "1/2"), v) + " b"),
+    ), _t("Repite un trocito mientras está activo; al quitarlo la canción sigue donde iría",
+          "Repeats a tiny slice while on; switching off lands where the song would be",
+          "Répète un fragment ; la chanson continue dessous", "Wiederholt ein Stück; der Song läuft weiter")),
     EffectDef("stems", "Stems", "stems", (), _t(
         "Partes de la canción (MELODÍA = el resto: teclados, guitarras, sintes...): "
         "clic quita/pone · clic derecho mantenido: solo esa parte",

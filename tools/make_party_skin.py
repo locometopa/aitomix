@@ -622,7 +622,7 @@ def write_xml(buttons, states, caps, knob_strips, bars, rhythm_tex):
         x, y, w, h = L["info"]
         a(f'\t<textzone chan="{chan}" geterrormessage="true"><size width="{w}" height="{h}"/><pos x="{x}" y="{y}"/>'
           '<text font="Segoe UI" size="11" weight="bold" color="#C9C9D2" '
-          'format="%0,0Spent:\\nLeft:%44,0%spent\\n%left%0,29BPM:%44,29%Lbpm"/></textzone>')
+          'format="%0,0Spent:\\nLeft:%44,0%spent\\n%left%0,29BPM:%44,29%Lbpm  %key"/></textzone>')
         cx, cy, r = L["jog"]
         a(f'\t<dropzone chan="{chan}" jog="true"><size width="{2 * r}" height="{2 * r}"/>'
           f'<pos x="{cx - r}" y="{cy - r}"/><mousecircle x="{cx}" y="{cy}" r="{r}"/></dropzone>')

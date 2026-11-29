@@ -89,6 +89,12 @@ class AtomixMP3Window(QWidget):
         self.engine.start()
         self.stems = StemManager(self.engine, self)
         self.stems.allow_download = not selftest   # the build's self-test never downloads the model
+        # per-song memory: hot cues, cue, last loop, beat grid, key (restored on load)
+        from trackdb import TrackDB
+        self.trackdb = TrackDB()
+        self._trackdb_timer = QTimer(self)
+        self._trackdb_timer.timeout.connect(self._remember_tracks)
+        self._trackdb_timer.start(5000)
         # YouTube songs are fetched into memory in the background, then loaded like a file
         self.yt_loader = youtube.Loader(self)
         self.yt_loader.progress.connect(self._on_yt_progress)
@@ -179,12 +185,25 @@ class AtomixMP3Window(QWidget):
         # Global keyboard shortcuts (see eventFilter)
         QApplication.instance().installEventFilter(self)
 
+    def _reference_key(self) -> str:
+        """Key of the song on air (the playing deck; both playing: the crossfader side)."""
+        e = self.engine
+        d1, d2 = e.decks[1], e.decks[2]
+        if d1.playing != d2.playing:
+            d = d1 if d1.playing else d2
+        elif d1.playing:
+            d = d1 if e.crossfader < 0.5 else d2
+        else:
+            d = e.decks[self.active_deck]
+        return d.key if d.samples is not None else ""
+
     def _on_frame(self):
         # Stop scratching when the mouse is held still on the rhythm display
         if self._drag_rhythm and time.monotonic() - self._last_scratch_move > 0.05:
             self.engine.decks[self._scratch_chan].scratch_vel = 0.0
         if self.automix_on:
             self._automix_step()
+        self.panels.set_reference_key(self._reference_key())
         self.update()
 
     # ---------- AutoMix through the playlist ----------
@@ -346,6 +365,8 @@ class AtomixMP3Window(QWidget):
         self.midi.close()
         self.engine.stop()
         self.panels.bpm.shutdown()
+        self._remember_tracks()
+        self.trackdb.save()
         QApplication.instance().removeEventFilter(self)
         super().closeEvent(event)
 
@@ -509,12 +530,14 @@ class AtomixMP3Window(QWidget):
             self.update()
             return
         self.yt_loader.cancel(chan)      # the newest request for this deck wins
+        self.trackdb.remember(d)         # the song leaving the deck keeps its cues
         try:
             d.load(path, auto_gain_enabled=self.engine.auto_gain)
         except Exception as e:
             d.error_msg = self.lang.get("Errors", "BadFileMessage", "Imposible abrir el fichero")
             print(f"Load error on deck {chan}: {e}")
             return
+        self.trackdb.apply(d)            # hot cues, cue, loop, beat grid from last time
         # A BPM typed by the user in the browser overrides the detected one
         if self.panels.bpm.is_manual(path):
             d.bpm = self.panels.bpm.get(path) or d.bpm
@@ -525,6 +548,13 @@ class AtomixMP3Window(QWidget):
         self.panels.note_played(path)
         self.stems.track_loaded(chan)
         self.update()
+
+    def _remember_tracks(self):
+        changed = False
+        for d in self.engine.decks.values():
+            changed |= self.trackdb.remember(d)
+        if changed and not self.selftest:
+            self.trackdb.save()
 
     def _on_stems_changed(self, _chan: int):
         if self.stems.device != self._shown_ai_device:   # first separation: show GPU / CPU in Opciones
@@ -883,6 +913,8 @@ class AtomixMP3Window(QWidget):
                 "%end": _fmt_mmss(dur),
                 "%bpm": f"{d.bpm:.1f}" if d.samples is not None else "---",
                 "%Lbpm": f"{eff_bpm:.1f}" if d.samples is not None else "---",
+                "%key": d.key or "--",
+                "%keyname": d.key_name or "",
                 "%pitch": f"{pitch_pct:+.1f}%",
                 "%level": f"{int(d.level * 100)}%",
             })
@@ -1432,6 +1464,10 @@ class AtomixMP3Window(QWidget):
             e.magic_sync(chan, align=True)                    # controller SYNC: BPM + phase
         elif action in ("hotcue1", "hotcue2", "hotcue3", "hotcue4"):
             d.hotcue(int(action[-1]) - 1)
+        elif action in ("hotcue_clear1", "hotcue_clear2", "hotcue_clear3", "hotcue_clear4"):
+            d.clear_hotcue(int(action[-1]) - 1)
+        elif action == "reloop":
+            d.reloop()
         elif action == "pfl":
             e.pfl_chan = None if e.pfl_chan == chan else chan  # headphone pre-listen of this deck
         elif action in ("nudge_back", "nudge_fwd"):
