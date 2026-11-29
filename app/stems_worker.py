@@ -25,7 +25,7 @@ def run(conn, cancel, prefer_gpu: bool, num_threads: int | None, app_dir: str):
     try:
         import stems_demucs
         sep = stems_demucs.DemucsSeparator(prefer_gpu=prefer_gpu, num_threads=num_threads)
-        conn.send(("ready", getattr(sep, "provider", "")))
+        conn.send(("ready", getattr(sep, "provider", ""), getattr(sep, "device", "")))
     except Exception as e:  # model missing / onnxruntime broken
         conn.send(("error", f"{type(e).__name__}: {e}"))
         return
@@ -51,7 +51,8 @@ def run(conn, cancel, prefer_gpu: bool, num_threads: int | None, app_dir: str):
             out[1] = res[1]
             out[2] = res[3]
             del res, out, x
-            conn.send(("done", True, ""))
+            # provider/device again: a GPU that fails its first check falls back to the CPU
+            conn.send(("done", True, "", getattr(sep, "provider", ""), getattr(sep, "device", "")))
         except Exception as e:
             conn.send(("done", False, f"{type(e).__name__}: {e}"))
         finally:

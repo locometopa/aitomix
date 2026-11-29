@@ -63,7 +63,9 @@ py -3.12 -m venv .venv-export
   atajos de teclado *Stems*): al cargar una canción hay stems rápidos por EQ en un par de segundos; después
   Demucs separa los reales en segundo plano (el porcentaje sale junto al BPM) y cambian solos
   a **IA**. Quedan en caché en `%APPDATA%\AITOMIX\stems` (máx. 3 GB). Opciones → *Stems IA*:
-  Activo (GPU con DirectML, o CPU si no hay) / Solo CPU / Inactivo. Demucs corre en un
+  Activo (GPU con DirectML, o CPU si no hay) / Solo CPU / Inactivo. Con varias GPU (portátiles con
+  gráfica integrada + dedicada) usa la de alto rendimiento; tras la primera canción la opción
+  muestra «· GPU» o «· CPU» y el nombre de la GPU en su ayuda. Demucs corre en un
   proceso aparte para no cortar nunca el audio.
 
 ## YouTube

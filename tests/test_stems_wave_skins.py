@@ -168,6 +168,21 @@ if REAL_AI:
     other = rms(clip - res.astype(np.float32).sum(0))
     ok(parts[0] > 0.02 and parts[1] > 0.02 and other < mix_rms,
        f"real stems: drums {parts[0]:.3f}, bass {parts[1]:.3f}, vocals {parts[2]:.3f}, other {other:.3f} (mix {mix_rms:.3f})")
+    ok(mgr.device and (mgr.device == "CPU") == (mgr.provider == "CPUExecutionProvider"),
+       f"worker reports the device in use: {mgr.device}")
+    if mgr.provider == "DmlExecutionProvider":
+        ok(real_demucs.DemucsSeparator(prefer_gpu=True)._verified,
+           "the GPU check is remembered (no CPU cross-check on the next start)")
+        win.panels.opt_ai_stems = "gpu"
+        win.panels.ai_device = lambda: mgr.device
+        win.panels._refresh_option_row("ai_stems")
+        row = win.panels._opt_rows["ai_stems"]
+        ok("GPU" in row.lbl_val.text() and mgr.device in row.toolTip(),
+           f"Opciones shows it: {row.lbl_val.text()!r} / {row.toolTip()!r}")
+        win.panels.ai_device = lambda: win.stems.device
+    gpus = real_demucs.list_gpus()
+    ok(isinstance(gpus, list) and all(g["vram"] > 0 and g["name"] for g in gpus),
+       f"GPUs from the registry, fastest first: {[g['name'] for g in gpus]}")
     ev = threading.Event(); ev.set()
     ok(mgr._separate_in_process(clip, 1, ev) is None, "a cancelled AI separation returns nothing")
     mgr.stop()

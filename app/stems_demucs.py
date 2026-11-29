@@ -12,11 +12,13 @@ Chunking, overlap-add weights and input normalisation follow
 
 from __future__ import annotations
 
+import json
 import os
 import threading
 from typing import Callable
 
 import numpy as np
+import scipy.fft as sfft
 
 STEM_NAMES = ("drums", "bass", "other", "vocals")
 
@@ -59,7 +61,10 @@ def is_available() -> bool:
 
 # --------------------------------------------------------------------------- STFT
 
-_WINDOW = (0.5 - 0.5 * np.cos(2.0 * np.pi * np.arange(NFFT) / NFFT))  # periodic hann
+# float32 + multithreaded FFT (scipy): in float64 numpy the STFT/iSTFT on the CPU took
+# longer than the network on the GPU; float32 stays far above 60 dB SNR of that.
+_WINDOW = (0.5 - 0.5 * np.cos(2.0 * np.pi * np.arange(NFFT) / NFFT)).astype(np.float32)  # periodic hann
+_FFT_WORKERS = max(1, (os.cpu_count() or 2) // 2)
 
 
 def _spectro(x: np.ndarray) -> np.ndarray:
@@ -70,25 +75,25 @@ def _spectro(x: np.ndarray) -> np.ndarray:
     x = np.pad(x, [(0, 0)] * (x.ndim - 1) + [(NFFT // 2, NFFT // 2)], mode="reflect")
     n_frames = 1 + (x.shape[-1] - NFFT) // HOP
     frames = np.lib.stride_tricks.sliding_window_view(x, NFFT, axis=-1)[..., ::HOP, :][..., :n_frames, :]
-    z = np.fft.rfft(frames * _WINDOW, axis=-1) / np.sqrt(NFFT)
+    z = sfft.rfft(frames * _WINDOW, axis=-1, workers=_FFT_WORKERS) * np.float32(1.0 / np.sqrt(NFFT))
     return np.swapaxes(z, -1, -2)
 
 
 def _ispectro(z: np.ndarray, length: int) -> np.ndarray:
     """torch.istft(n_fft=4096, hop=1024, hann, normalized=True, center=True, length).
 
-    z: (..., 2049, frames) complex -> (..., length) float64
+    z: (..., 2049, frames) complex -> (..., length) float32
     """
     n_frames = z.shape[-1]
-    frames = np.fft.irfft(np.swapaxes(z, -1, -2), n=NFFT, axis=-1) * np.sqrt(NFFT)
-    frames = frames * _WINDOW
+    frames = sfft.irfft(np.swapaxes(z, -1, -2).astype(np.complex64), n=NFFT, axis=-1, workers=_FFT_WORKERS)
+    frames *= _WINDOW * np.float32(np.sqrt(NFFT))
     # Overlap-add. hop == NFFT / 4, so split each frame into 4 hop-sized blocks.
     k = NFFT // HOP
     blocks = frames.reshape(frames.shape[:-1] + (k, HOP))
     lead = frames.shape[:-2]
-    out = np.zeros(lead + (n_frames + k - 1, HOP))
+    out = np.zeros(lead + (n_frames + k - 1, HOP), dtype=np.float32)
     wsq = (_WINDOW ** 2).reshape(k, HOP)
-    env = np.zeros((n_frames + k - 1, HOP))
+    env = np.zeros((n_frames + k - 1, HOP), dtype=np.float32)
     for j in range(k):
         out[..., j:j + n_frames, :] += blocks[..., :, j, :]
         env[j:j + n_frames, :] += wsq[j]
@@ -129,6 +134,83 @@ def _magnitude(z: np.ndarray) -> np.ndarray:
     return m[None].astype(np.float32)
 
 
+# ------------------------------------------------------------------- GPU info
+
+def list_gpus() -> list[dict]:
+    """DirectX adapters from the registry (instant, no DLLs): name, driver, VRAM.
+    Software adapters (Microsoft Basic Render Driver) are left out."""
+    out = []
+    try:
+        import winreg
+        root = winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\DirectX")
+    except (ImportError, OSError):
+        return out
+    i = 0
+    while True:
+        try:
+            sub = winreg.EnumKey(root, i)
+        except OSError:
+            break
+        i += 1
+        info = {}
+        try:
+            k = winreg.OpenKey(root, sub)
+            for name in ("Description", "DriverVersion", "DedicatedVideoMemory"):
+                try:
+                    info[name] = winreg.QueryValueEx(k, name)[0]
+                except OSError:
+                    pass
+        except OSError:
+            continue
+        if info.get("Description") and int(info.get("DedicatedVideoMemory", 0) or 0) > 0:
+            out.append({"name": str(info["Description"]), "driver": str(info.get("DriverVersion", "")),
+                        "vram": int(info["DedicatedVideoMemory"])})
+    return sorted(out, key=lambda g: -g["vram"])
+
+
+def gpu_name() -> str:
+    """The GPU DirectML is asked for (high performance: the one with most VRAM)."""
+    gpus = list_gpus()
+    return gpus[0]["name"] if gpus else ""
+
+
+def _gpu_check_key(model: str) -> str:
+    try:
+        import onnxruntime
+        ver = onnxruntime.__version__
+    except Exception:
+        ver = "?"
+    try:
+        size = os.path.getsize(model)
+    except OSError:
+        size = 0
+    gpus = "|".join(f"{g['name']}/{g['driver']}" for g in list_gpus())
+    return f"{ver}|{size}|{gpus}"
+
+
+def _gpu_check_file() -> str:
+    from paths import user_data_dir
+    return os.path.join(user_data_dir(), "models", "gpu_check.json")
+
+
+def _gpu_verified(key: str) -> bool:
+    try:
+        with open(_gpu_check_file(), encoding="utf-8") as f:
+            return json.load(f).get(key) is True
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def _remember_gpu(key: str):
+    try:
+        path = _gpu_check_file()
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({key: True}, f)
+    except OSError:
+        pass
+
+
 # ------------------------------------------------------------------- separator
 
 class DemucsSeparator:
@@ -142,16 +224,27 @@ class DemucsSeparator:
         self._sess = None
         self._verified = False  # first run on a GPU session not yet done
         self.provider = _CPU
+        self.device = "CPU"
+        self._check_key = ""
+        if num_threads:
+            global _FFT_WORKERS
+            _FFT_WORKERS = max(1, int(num_threads))
         if prefer_gpu and _DML in ort.get_available_providers():
             try:
-                self._sess = self._make_session([_DML, _CPU])
+                # high_performance: on laptops with integrated + dedicated graphics DirectML
+                # would otherwise take adapter 0, usually the slow integrated one.
+                self._sess = self._make_session([(_DML, {"performance_preference": "high_performance",
+                                                         "device_filter": "gpu"}), _CPU])
                 self.provider = self._sess.get_providers()[0]
             except Exception:
                 self._sess = None
         if self._sess is None:
             self._use_cpu()
         else:
-            self._verified = self.provider == _CPU
+            self.device = gpu_name() or "GPU"
+            # a GPU + driver already checked against the CPU is trusted (saves ~4 s per start)
+            self._check_key = _gpu_check_key(self.path)
+            self._verified = self.provider == _CPU or _gpu_verified(self._check_key)
 
     def _make_session(self, providers):
         so = self._ort.SessionOptions()
@@ -159,7 +252,7 @@ class DemucsSeparator:
         if self.num_threads:
             so.intra_op_num_threads = int(self.num_threads)
             so.inter_op_num_threads = 1
-        if _DML in providers:
+        if any((p[0] if isinstance(p, tuple) else p) == _DML for p in providers):
             # Required by the DirectML provider.
             so.enable_mem_pattern = False
             so.execution_mode = self._ort.ExecutionMode.ORT_SEQUENTIAL
@@ -173,6 +266,7 @@ class DemucsSeparator:
         self._sess = None
         self._sess = self._make_session([_CPU])
         self.provider = _CPU
+        self.device = "CPU"
         self._verified = True
 
     def _run(self, mix: np.ndarray, mag: np.ndarray):
@@ -195,17 +289,20 @@ class DemucsSeparator:
         if np.isfinite(den) and den <= num * 1e-4:  # SNR >= 40 dB
             self._sess = gpu_sess
             self.provider = gpu_sess.get_providers()[0]
+            self.device = gpu_name() or "GPU"
             self._verified = True
+            _remember_gpu(self._check_key)
             return out
         return ref
 
     def _segment(self, chunk: np.ndarray) -> np.ndarray:
         """One fixed-size segment: chunk (2, SEGMENT) normalised -> (4, 2, SEGMENT)."""
-        z = _spec(chunk.astype(np.float64))
+        chunk = chunk.astype(np.float32)
+        z = _spec(chunk)
         mag = _magnitude(z)
-        freq, time = self._run(chunk[None].astype(np.float32), mag)
+        freq, time = self._run(chunk[None], mag)
         S = freq.shape[1]
-        f = freq[0].astype(np.float64).reshape(S, -1, 2, freq.shape[3], freq.shape[4])
+        f = freq[0].reshape(S, -1, 2, freq.shape[3], freq.shape[4])
         zout = f[:, :, 0] + 1j * f[:, :, 1]  # (S, C, F, T)
         x = _ispec(zout, SEGMENT)
         return (time[0] + x).astype(np.float32)

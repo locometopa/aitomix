@@ -127,6 +127,9 @@ class AtomixMP3Window(QWidget):
         # Embedded Browser Panels inside <browser> rect
         self.panels = AtomixBrowserPanels(self.engine, self.lang, assets_dir, self.skin.browser, self)
         self.panels.stem_pad.model_progress = lambda: self.stems.download_progress
+        self.panels.ai_device = lambda: self.stems.device
+        self._shown_ai_device = ""
+        self.stems.changed.connect(self._on_stems_changed)
         self.panels.setGeometry(self.skin.browser.x, self.skin.browser.y, self.skin.browser.w, self.skin.browser.h)
         self.panels.load_track.connect(self.load_track_to_deck)
         self.panels.skin_changed.connect(self.load_skin)
@@ -498,6 +501,11 @@ class AtomixMP3Window(QWidget):
         self.panels.note_played(path)
         self.stems.track_loaded(chan)
         self.update()
+
+    def _on_stems_changed(self, _chan: int):
+        if self.stems.device != self._shown_ai_device:   # first separation: show GPU / CPU in Opciones
+            self._shown_ai_device = self.stems.device
+            self.panels._refresh_option_row("ai_stems")
 
     def _on_yt_progress(self, chan: int, frac: float):
         d = self.engine.decks[chan]
@@ -1397,7 +1405,8 @@ def _selftest(app) -> int:
                 app.processEvents()
                 time.sleep(0.05)
             ai_ok = e.decks[1].stem_source == "ai"
-            stems_info = f"{e.decks[1].stem_source} in {time.time() - t1:.1f} s ({win.stems.provider})"
+            stems_info = (f"{e.decks[1].stem_source} in {time.time() - t1:.1f} s "
+                          f"({win.stems.provider}, {win.stems.device})")
         else:
             stems_info = f"{e.decks[1].stem_source} (no AI model)"
         checks = {

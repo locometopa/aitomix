@@ -250,6 +250,7 @@ class StemManager(QObject):
         self.last_error = ""
         self.use_process = self.DEFAULT_USE_PROCESS  # Demucs in a child process (False: in a thread)
         self.provider = ""
+        self.device = ""                  # "AMD Radeon RX 7800 XT" / "CPU" once the AI ran
         self._worker = None
         self.model = ModelDownloader()
         self.allow_download = True        # off in the self-test
@@ -357,6 +358,7 @@ class StemManager(QObject):
             proc.join(5)
             raise RuntimeError(msg[1] if len(msg) > 1 else "stems worker failed")
         self.provider = msg[1]
+        self.device = msg[2] if len(msg) > 2 else ""
         self._worker = (proc, parent, cancel, self.use_gpu)
 
     def _stop_worker(self):
@@ -408,6 +410,8 @@ class StemManager(QObject):
                             if msg[2] != "cancelled":
                                 self.last_error = msg[2]
                             return None
+                        if len(msg) > 4:
+                            self.provider, self.device = msg[3], msg[4]
                         break
                 elif not proc.is_alive():
                     self._worker = None

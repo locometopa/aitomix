@@ -607,6 +607,12 @@ _EXTRA_STRINGS = {
     "YtMissing": {"Español": "Falta yt-dlp", "English": "yt-dlp missing", "Français": "yt-dlp manquant",
                   "German": "yt-dlp fehlt"},
     "ColDuration": {"Español": "Duración", "English": "Length", "Français": "Durée", "German": "Länge"},
+    "AiDeviceTip": {"Español": "Separando con: %s", "English": "Separating with: %s",
+                    "Français": "Séparation avec : %s", "German": "Trennung mit: %s"},
+    "AiDeviceNone": {"Español": "Se verá qué GPU o CPU se usa al separar la primera canción",
+                     "English": "The GPU or CPU in use shows after the first song is separated",
+                     "Français": "Le GPU ou CPU utilisé s'affiche après la première chanson",
+                     "German": "GPU oder CPU wird nach dem ersten Song angezeigt"},
     "StemTip": {"Español": "Clic: quitar/poner esta parte · Clic derecho: solo esta parte (otra vez: todas) · Doble clic en A/B: todas",
                 "English": "Click: mute/unmute this part · Right-click: solo this part (again: all) · Double-click A/B: all parts",
                 "Français": "Clic : couper/remettre · Clic droit : solo (encore : toutes) · Double-clic sur A/B : toutes",
@@ -1489,6 +1495,7 @@ class AtomixBrowserPanels(QStackedWidget):
         self.opt_waveform = "modern"     # modern (3-band lanes) / classic (AtomixMP3 curves)
         self.opt_ai_stems = "gpu"        # gpu (DirectML, CPU fallback) / cpu / off
         self.opt_youtube = False         # YouTube as a source in Buscar (off by default)
+        self.ai_device = lambda: ""      # set by the main window: GPU name / "CPU" used for AI stems
         self._search_source = "local"    # local / youtube (Buscar panel)
         self.opt_tooltips = True
         self.opt_multi_instance = False
@@ -2427,8 +2434,8 @@ class AtomixBrowserPanels(QStackedWidget):
             ("waveform", None, "Ondas ", lambda: (None, ": " + extra_string(
                 self.lang, "WaveModern" if self.opt_waveform == "modern" else "WaveClassic")), self._cyc_waveform, None),
             ("ai_stems", None, "Stems IA ", lambda: (None, ": " + extra_string(
-                self.lang, {"gpu": "StemsGpu", "cpu": "StemsCpu"}.get(self.opt_ai_stems, "StemsOff"))),
-             self._cyc_ai_stems, None),
+                self.lang, {"gpu": "StemsGpu", "cpu": "StemsCpu"}.get(self.opt_ai_stems, "StemsOff"))
+                + self._ai_device_suffix()), self._cyc_ai_stems, None),
         ]
         col3 = [
             ("sound", "SoundConfig", "Configuración del Sonido...", None, self._open_sound_dialog, "SoundCard"),
@@ -2495,6 +2502,10 @@ class AtomixBrowserPanels(QStackedWidget):
             vkey, vdef = val_fn()
             row.setValue(self.lang.get("Options", vkey, vdef or f": {vkey}") if vkey else vdef)
         row.setToolTip(self.lang.tooltip("Options", tt_key, "") if tt_key else "")
+        if key == "ai_stems" and self.opt_ai_stems != "off":
+            dev = self.ai_device()
+            row.setToolTip(extra_string(self.lang, "AiDeviceTip") % dev if dev
+                           else extra_string(self.lang, "AiDeviceNone"))
 
     def _refresh_all_options(self):
         for key in self._opt_rows:
@@ -2517,6 +2528,11 @@ class AtomixBrowserPanels(QStackedWidget):
     def _cyc_waveform(self):
         self.opt_waveform = "classic" if self.opt_waveform == "modern" else "modern"
         self.options_changed.emit()
+
+    def _ai_device_suffix(self) -> str:
+        """' · GPU' / ' · CPU' after 'Stems IA: Activo' once the AI has run."""
+        dev = self.ai_device() if self.opt_ai_stems != "off" else ""
+        return "" if not dev else (" · CPU" if dev == "CPU" else " · GPU")
 
     def _cyc_youtube(self):
         self.opt_youtube = not self.opt_youtube
