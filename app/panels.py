@@ -617,6 +617,22 @@ _EXTRA_STRINGS = {
     "StemDrums": {"Español": "BATERÍA", "English": "DRUMS", "Français": "BATTERIE", "German": "DRUMS"},
     "StemBass": {"Español": "BAJO", "English": "BASS", "Français": "BASSE", "German": "BASS"},
     "StemOther": {"Español": "MELODÍA", "English": "MELODY", "Français": "MÉLODIE", "German": "MELODIE"},
+    "OptRequests": {"Español": "Peticiones por móvil", "English": "Requests from phones",
+                    "Français": "Demandes par mobile", "German": "Wünsche per Handy"},
+    "ReqUrl": {"Español": "La gente puede pedir canciones desde el móvil, conectada a tu misma red Wi‑Fi, abriendo:<br><br>%s"
+                          "<br><br>Si Windows pregunta por el firewall, permite el acceso en redes privadas.",
+               "English": "People on your Wi‑Fi can request songs from their phones by opening:<br><br>%s"
+                          "<br><br>If Windows asks about the firewall, allow access on private networks.",
+               "Français": "Sur votre Wi‑Fi, ouvrez :<br><br>%s", "German": "Im WLAN öffnen:<br><br>%s"},
+    "ReqPortBusy": {"Español": "No se pudo abrir la página de peticiones (%s)", "English": "Could not open the requests page (%s)",
+                    "Français": "Impossible d'ouvrir la page (%s)", "German": "Seite konnte nicht geöffnet werden (%s)"},
+    "ReqButton": {"Español": "Peticiones (%d)", "English": "Requests (%d)", "Français": "Demandes (%d)", "German": "Wünsche (%d)"},
+    "ReqNew": {"Español": "¡Nueva petición!", "English": "New request!", "Français": "Nouvelle demande !", "German": "Neuer Wunsch!"},
+    "ReqTitle": {"Español": "Peticiones del público", "English": "Requests", "Français": "Demandes", "German": "Wünsche"},
+    "ReqCols": {"Español": "Canción|Artista|Veces|Quién", "English": "Song|Artist|Times|Who",
+                "Français": "Titre|Artiste|Fois|Qui", "German": "Titel|Künstler|Mal|Wer"},
+    "ReqToPl": {"Español": "A la playlist", "English": "To playlist", "Français": "À la playlist", "German": "Zur Playlist"},
+    "ReqRemove": {"Español": "Quitar", "English": "Remove", "Français": "Retirer", "German": "Entfernen"},
     "OptQuantize": {"Español": "Quantize", "English": "Quantize", "Français": "Quantize", "German": "Quantisierung"},
     "QuantizeTip": {"Español": "Hot cues, loops y cue caen siempre en el beat; los saltos mantienen el compás",
                     "English": "Hot cues, loops and cue always land on the beat; jumps keep the phase",
@@ -1549,6 +1565,81 @@ class SampleStripWidget(QWidget):
             self.pad.setText(text)
 
 
+class RequestsDialog(QDialog):
+    """The song requests from phones, most requested first."""
+
+    def __init__(self, panels, parent=None):
+        super().__init__(parent)
+        self.p = panels
+        L = panels.lang
+        self.setWindowTitle(extra_string(L, "ReqTitle"))
+        self.resize(560, 380)
+        lay = QVBoxLayout(self)
+        url = QLabel(panels.requests.url)
+        url.setStyleSheet("font-weight: bold;")
+        lay.addWidget(url)
+        self.table = QTableWidget(0, 4)
+        self.table.setHorizontalHeaderLabels(extra_string(L, "ReqCols").split("|"))
+        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.table.verticalHeader().setVisible(False)
+        lay.addWidget(self.table, 1)
+        row = QHBoxLayout()
+        for text, fn in ((extra_string(L, "LoadDeck1"), lambda: self._load(1)), (extra_string(L, "LoadDeck2"), lambda: self._load(2)),
+                         (extra_string(L, "ReqToPl"), self._to_playlist), (extra_string(L, "ReqRemove"), self._remove)):
+            b = QPushButton(text)
+            b.clicked.connect(fn)
+            row.addWidget(b)
+        row.addStretch()
+        b = QPushButton(extra_string(L, "Close") if "Close" in _EXTRA_STRINGS else "OK")
+        b.clicked.connect(self.accept)
+        row.addWidget(b)
+        lay.addLayout(row)
+        self._fill()
+
+    def _fill(self):
+        req = self.p.requests.requests
+        items = sorted(req.items(), key=lambda kv: (-kv[1]["count"], kv[1]["first"]))
+        self.table.setRowCount(len(items))
+        from requests_server import split_name
+        for r, (path, info) in enumerate(items):
+            title, author = split_name(path)
+            it = QTableWidgetItem(title)
+            it.setData(Qt.ItemDataRole.UserRole, path)
+            self.table.setItem(r, 0, it)
+            self.table.setItem(r, 1, QTableWidgetItem(author))
+            self.table.setItem(r, 2, QTableWidgetItem(str(info["count"])))
+            self.table.setItem(r, 3, QTableWidgetItem(", ".join(info["names"])))
+        if items:
+            self.table.selectRow(0)
+
+    def _selected(self) -> str:
+        r = self.table.currentRow()
+        it = self.table.item(r, 0) if r >= 0 else None
+        return it.data(Qt.ItemDataRole.UserRole) if it else ""
+
+    def _load(self, chan):
+        p = self._selected()
+        if p:
+            self.p.load_track.emit(p, chan)
+            self.p.requests.remove(p)
+            self._fill()
+
+    def _to_playlist(self):
+        p = self._selected()
+        if p:
+            self.p.add_to_playlist(p)
+            self.p.requests.remove(p)
+            self._fill()
+
+    def _remove(self):
+        p = self._selected()
+        if p:
+            self.p.requests.remove(p)
+            self._fill()
+
+
 class _YtBridge(QObject):
     result = Signal(int, object, str)     # query id, [YtResult], error kind
 
@@ -1654,6 +1745,10 @@ class AtomixBrowserPanels(QStackedWidget):
         self.opt_wave_size = "large"     # small / medium / large
         self.opt_eq_mode = "normal"      # normal (frequencies) / stems (knobs = song parts)
         self.opt_quantize = True         # hot cues / loops / cue on the beat grid
+        self.opt_requests = False        # song requests from phones (local web page)
+        from requests_server import RequestServer
+        self.requests = RequestServer(lambda: list(self.all_indexed_tracks))
+        self.requests.requested.connect(self._on_song_requested)
         self.opt_wave_shape = "filled"   # filled / bars / outline / halves
         self.ai_device = lambda: ""      # set by the main window: GPU name / "CPU" used for AI stems
         self._search_source = "local"    # local / youtube (Buscar panel)
@@ -2369,6 +2464,13 @@ class AtomixBrowserPanels(QStackedWidget):
             top.addWidget(b)
         top.addSpacing(6)
         top.addWidget(self.btn_analyze)
+        self.btn_requests = QPushButton()
+        self.btn_requests.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_requests.setFixedHeight(20)
+        self.btn_requests.clicked.connect(self._open_requests)
+        self.btn_requests.setVisible(False)
+        top.addSpacing(4)
+        top.addWidget(self.btn_requests)
         top.addSpacing(8)
         self.lbl_yt_status = QLabel("")
         self.lbl_yt_status.setStyleSheet("color: #B8B8E0;")
@@ -2844,6 +2946,8 @@ class AtomixBrowserPanels(QStackedWidget):
             ("charts", "Charts", "Charts ", onoff(lambda: self.opt_charts), self._cyc_charts, "Charts"),
             ("tooltips", "ToolTip", "Info-Burbujas ", onoff(lambda: self.opt_tooltips), self._cyc_tooltips, "ToolTip"),
             ("multi", "MultiInstance", "Multi Instancia ", onoff(lambda: self.opt_multi_instance), self._cyc_multi, "MultiInstance"),
+            ("requests", None, "Peticiones por móvil ", lambda: (None, ": " + extra_string(
+                self.lang, "StemsGpu" if self.opt_requests else "StemsOff")), self._cyc_requests, None),
             ("quantize", None, "Quantize ", lambda: (None, ": " + extra_string(
                 self.lang, "StemsGpu" if self.opt_quantize else "StemsOff")), self._cyc_quantize, None),
             ("eq_mode", None, "Modo EQ ", lambda: (None, ": " + extra_string(
@@ -2933,7 +3037,7 @@ class AtomixBrowserPanels(QStackedWidget):
         extra_names = {"updates": "CheckUpdates", "waveform": "OptWaveform", "ai_stems": "OptAiStems",
                        "youtube": "OptYouTube", "midi": "OptMidi", "wave_size": "OptWaveSize",
                        "wave_shape": "OptWaveShape", "eq_mode": "OptEqMode", "am_stems": "OptAmStems",
-                       "quantize": "OptQuantize"}
+                       "quantize": "OptQuantize", "requests": "OptRequests"}
         name = self.lang.get("Options", name_key, name_def) if name_key else (
             extra_string(self.lang, extra_names[key]) if key in extra_names else name_def)
         row.setName(name.strip())
@@ -2985,6 +3089,53 @@ class AtomixBrowserPanels(QStackedWidget):
     def _cyc_am_stems(self):
         self.engine.automix_stems = not self.engine.automix_stems
         self.options_changed.emit()
+
+    def _cyc_requests(self):
+        if self.opt_requests:
+            self.opt_requests = False
+            self.requests.stop()
+        else:
+            self.opt_requests = self.requests.start()
+            if self.opt_requests:
+                self._show_requests_url()
+            else:
+                QMessageBox.warning(self.window(), extra_string(self.lang, "OptRequests"),
+                                    extra_string(self.lang, "ReqPortBusy") % self.requests.error)
+        self._apply_requests_option()
+        self.options_changed.emit()
+
+    def _apply_requests_option(self):
+        if hasattr(self, "btn_requests"):
+            self.btn_requests.setVisible(self.opt_requests)
+            self._refresh_requests_button()
+
+    def _show_requests_url(self):
+        url = self.requests.url
+        box = QMessageBox(self.window())
+        box.setWindowTitle(extra_string(self.lang, "OptRequests"))
+        box.setTextFormat(Qt.TextFormat.RichText)
+        box.setText(extra_string(self.lang, "ReqUrl") % (f"<span style='font-size:20px;font-weight:bold'>{url}</span>"))
+        box.exec()
+
+    def _on_song_requested(self, path: str):
+        self._refresh_requests_button(flash=True)
+
+    def _refresh_requests_button(self, flash: bool = False):
+        if not hasattr(self, "btn_requests"):
+            return
+        n = sum(r["count"] for r in self.requests.requests.values())
+        self.btn_requests.setText(extra_string(self.lang, "ReqButton") % n)
+        self.btn_requests.setStyleSheet(
+            "QPushButton { border: 1px solid %s; border-radius: 3px; padding: 0 8px; color: #FFFFFF;"
+            " background: %s; font-weight: bold; }" % (("#FF3B30", "rgba(120, 20, 20, 220)") if n else
+                                                      ("#535393", "rgba(24, 24, 58, 195)")))
+        if flash:
+            QToolTip.showText(self.btn_requests.mapToGlobal(self.btn_requests.rect().bottomLeft()),
+                              extra_string(self.lang, "ReqNew"), self.btn_requests)
+
+    def _open_requests(self):
+        RequestsDialog(self, self.window()).exec()
+        self._refresh_requests_button()
 
     def _cyc_quantize(self):
         self.opt_quantize = not self.opt_quantize
@@ -3052,7 +3203,7 @@ class AtomixBrowserPanels(QStackedWidget):
             "opt_charts": self.opt_charts, "opt_tooltips": self.opt_tooltips,
             "opt_waveform": self.opt_waveform, "opt_ai_stems": self.opt_ai_stems, "opt_youtube": self.opt_youtube,
             "opt_wave_size": self.opt_wave_size, "opt_wave_shape": self.opt_wave_shape,
-            "opt_eq_mode": self.opt_eq_mode, "automix_stems": e.automix_stems, "opt_quantize": self.opt_quantize,
+            "opt_eq_mode": self.opt_eq_mode, "automix_stems": e.automix_stems, "opt_quantize": self.opt_quantize, "opt_requests": self.opt_requests,
             "opt_multi_instance": self.opt_multi_instance,
             "master_tempo": e.master_tempo, "pitch_range": e.pitch_range,
             "crossfader_mode": e.crossfader_mode, "eq_enabled": e.eq_enabled,
@@ -3083,6 +3234,9 @@ class AtomixBrowserPanels(QStackedWidget):
             self._apply_youtube_option()
         if isinstance(s.get("opt_quantize"), bool):
             self.opt_quantize = s["opt_quantize"]
+        if s.get("opt_requests") is True and not self.opt_requests:
+            self.opt_requests = self.requests.start()
+            self._apply_requests_option()
         for k in ("opt_charts", "opt_tooltips", "opt_multi_instance"):
             if isinstance(s.get(k), bool):
                 setattr(self, k, s[k])
@@ -3157,6 +3311,7 @@ class AtomixBrowserPanels(QStackedWidget):
         L = self.lang
         col = lambda k, d: L.get("Columns", k, d)
         self.btn_analyze.setText(extra_string(L, "AnalyzeAll"))
+        self._refresh_requests_button()
         self.btn_analyze.setToolTip(extra_string(L, "AnalyzeTip"))
         if getattr(self, "lists_root", None) is not None:
             self.lists_root.setText(0, extra_string(L, "MyLists"))

@@ -176,3 +176,41 @@ ok(seen == set(VMODES), "four effects: espectro, túnel, osciloscopio, estrellas
 vw.close(); pump(0.1)
 ok(vw._tap not in e.taps, "closing releases the audio tap")
 d1.playing = False
+
+# ---------- requests from phones ----------
+import json as _json, urllib.request as _ur
+from requests_server import RequestServer
+P.all_indexed_tracks[:] = list(SONGS)
+rs = P.requests
+rs.port = 0
+ok(rs.start() and rs.running, f"requests page running ({rs.url})")
+base = f"http://127.0.0.1:{rs.port}"
+page = _ur.urlopen(base + "/", timeout=5).read().decode("utf-8")
+ok("Pide tu canción" in page, "the phone page loads")
+res = _json.loads(_ur.urlopen(base + "/api/search?q=love%20gone", timeout=5).read())
+ok(len(res) == 2 and all("path" not in r and ":\\\\" not in _json.dumps(r) for r in res) and res[0]["author"] == "We in Music",
+   f"search by words; titles only, no folders ({res[0]['title']!r})")
+got = []
+rs.requested.connect(got.append)
+def ask(i, name=""):
+    req = _ur.Request(base + "/api/request", data=_json.dumps({"id": i, "name": name}).encode(), method="POST",
+                      headers={"Content-Type": "application/json"})
+    return _json.loads(_ur.urlopen(req, timeout=5).read())
+ok(ask(res[0]["id"], "Ana")["ok"], "requesting a song")
+pump(0.3, lambda: got)
+ok(got and got[0] in SONGS, "the request arrives in AITOMIX")
+for _ in range(4):
+    ask(res[1]["id"])
+lim = ask(res[1]["id"])
+ok(not lim["ok"] and "muchas" in lim["error"], "at most 5 requests per phone every 10 minutes")
+lst = _json.loads(_ur.urlopen(base + "/api/requests", timeout=5).read())
+ok(lst[0]["count"] == 4 and lst[1]["count"] == 1, "most requested first, with counts")
+P.btn_requests.setVisible(True); P._refresh_requests_button()
+ok("(5)" in P.btn_requests.text(), f"Buscar shows {P.btn_requests.text()!r}")
+import panels as _panels
+dlg = _panels.RequestsDialog(P, win)
+ok(dlg.table.rowCount() == 2 and dlg.table.item(1, 3).text() == "Ana", "requests list with who asked")
+dlg.table.selectRow(0); dlg._load(2); pump(0.5)
+ok(d2.path in SONGS and len(rs.requests) == 1, "load a request on deck B; it leaves the list")
+dlg.done(0)
+rs.stop(); ok(not rs.running, "page stopped")
