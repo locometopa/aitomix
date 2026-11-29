@@ -116,12 +116,45 @@ for _ in range(1200):
     e.mix_block(512)
 ok(not sir.sounding and np.abs(e.mix_block(512)).max() < 1e-6, "…then silence")
 modes_seen, waves_seen = set(), set()
-for k_ in range(4):
+for k_ in range(5):
     modes_seen.add(sir.mode); smouse(_EV.Type.MouseButtonPress, _PF(sw.sel_rects()["mode"].center())); smouse(_EV.Type.MouseButtonRelease, _PF(sw.sel_rects()["mode"].center()))
 for k_ in range(3):
     waves_seen.add(sir.wave); smouse(_EV.Type.MouseButtonPress, _PF(sw.sel_rects()["wave"].center())); smouse(_EV.Type.MouseButtonRelease, _PF(sw.sel_rects()["wave"].center()))
-ok(modes_seen == {"rise", "fall", "wave", "twotone"} and waves_seen == {"square", "saw", "sine"},
-   "mode (sube/baja/ola/2 tonos) and wave (cuadrada/sierra/seno) selectors")
+ok(modes_seen == {"rise", "fall", "wave", "twotone", "raid"} and waves_seen == {"square", "saw", "sine"},
+   "mode (sube/baja/ola/2 tonos/antiaérea) and wave (cuadrada/sierra/seno) selectors")
+# air-raid siren: spins up while held, holds its note, spins down slowly after release
+sir.mode = "raid"; sir.echo = 0.0
+from siren import pitch_hz, spinup_sec
+def f0(x_):
+    sp_ = np.abs(np.fft.rfft(x_[:, 0] * np.hanning(len(x_)))); fr_ = np.fft.rfftfreq(len(x_), 1 / SR)
+    band = (fr_ > 40) & (fr_ < 1500)
+    return fr_[band][np.argmax(sp_[band])]
+sir.press()
+early = np.concatenate([sir.render(512) for _ in range(40)])
+up = spinup_sec(sir.raid_rate)
+for _ in range(int(up * 1.5 * SR / 512)):
+    sir.render(512)
+top = np.concatenate([sir.render(512) for _ in range(32)])
+ok(f0(early) < 0.7 * f0(top) and abs(f0(top) - pitch_hz(sir.raid_pitch)) < 15,
+   f"air raid: rises from {f0(early):.0f} Hz to its note {f0(top):.0f} Hz in ~{up:.0f} s")
+sir.release()
+for _ in range(int(1.5 * SR / 512)):
+    sir.render(512)
+falling = np.concatenate([sir.render(512) for _ in range(32)])
+ok(sir.sounding and f0(falling) < f0(top) and np.abs(falling).max() > 0.01,
+   f"released: it keeps sounding while it slows down ({f0(falling):.0f} Hz)")
+n_ = 0
+while sir.sounding and n_ < 6000:
+    sir.render(512); n_ += 1
+ok(not sir.sounding, f"…and stops after {n_ * 512 / SR + 1.5:.0f} s")
+r0, rr0 = sir.rate, sir.raid_rate
+kn = dict((k_, rect) for k_, _c, _r, rect in sw.knob_geoms())
+c_ = _PF(kn["rate"].center())
+sw.wheelEvent(type("W", (), {"position": lambda self: c_, "modifiers": lambda self: Qt.KeyboardModifier.NoModifier,
+                              "angleDelta": lambda self: __import__("PySide6.QtCore", fromlist=["QPoint"]).QPoint(0, 120),
+                              "accept": lambda self: None})())
+ok(sir.rate == r0 and sir.raid_rate > rr0, "in ANTIAÉREA the knobs have their own values (dub siren untouched)")
+sir.mode = "rise"
 sir.release()
 win.execute_action("siren", "default", True); ok(sir.on, "keyboard shortcut 'Sirena dub' while held")
 win.execute_action("siren", "default", False); ok(not sir.on, "…released with the key")

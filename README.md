@@ -101,6 +101,10 @@ py -3.12 -m venv .venv-export
 - **Sirena dub** (1.0.9, pestaña Samples): suena mientras se mantiene el botón SIRENA y el eco sigue
   al soltar. Onda cuadrada / sierra / seno; modo sube / baja / ola / dos tonos; ruletas de velocidad,
   tono, profundidad, eco, tiempo de eco y volumen. También con un atajo de teclado (*Sirena dub*).
+- **Sirena antiaérea** (1.0.10, modo *ANTIAÉREA* de la sirena): como las de la Segunda Guerra Mundial.
+  Mientras se pulsa, el motor arranca y el tono sube hasta su nota y se mantiene (con el vaivén de la
+  bocina girando); al soltar, se frena despacio. Ruletas propias: *Arranque* (0,5 a 12 s), *Tono*
+  (nota de arriba) y *Giro*. Por defecto, como la grabación de referencia: 645 Hz y 4 s.
 
 ## YouTube
 

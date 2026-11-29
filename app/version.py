@@ -2,7 +2,7 @@
 
 APP_NAME = "AITOMIX"
 APP_PUBLISHER = "AITOMIX"
-__version__ = "1.0.9"
+__version__ = "1.0.10"
 
 # GitHub repository ("owner/name") whose Releases publish new installers.
 # Empty string disables the automatic update check.

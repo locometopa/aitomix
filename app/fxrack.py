@@ -558,6 +558,8 @@ SIREN_TEXT = {
     "echo_time": _t("T. eco", "Echo t.", "T. écho", "Echo-Z."), "volume": _t("Vol.", "Vol.", "Vol.", "Lautst."),
     "rise": _t("SUBE", "RISE", "MONTE", "HOCH"), "fall": _t("BAJA", "FALL", "DESC.", "RUNTER"),
     "wave": _t("OLA", "WAVE", "VAGUE", "WELLE"), "twotone": _t("2 TONOS", "2 TONES", "2 TONS", "2 TÖNE"),
+    "raid": _t("ANTIAÉREA", "AIR RAID", "ALERTE", "LUFTALARM"),
+    "spinup": _t("Arranque", "Spin-up", "Démarrage", "Anlauf"), "swell": _t("Giro", "Swell", "Rotation", "Drehung"),
     "square": _t("CUADR.", "SQUARE", "CARRÉ", "RECHT."), "saw": _t("SIERRA", "SAW", "SCIE", "SÄGE"),
     "sine": _t("SENO", "SINE", "SINUS", "SINUS"),
     "tip": _t("Mantén pulsado SIRENA para que suene; al soltar, el eco sigue rebotando. "
@@ -569,8 +571,12 @@ SIREN_TEXT = {
 SIREN_KNOBS = (("rate", 0.45), ("pitch", 0.45), ("depth", 0.5), ("echo", 0.55), ("echo_time", 0.5), ("volume", 0.7))
 
 
-def _siren_value_text(key, v):
-    from siren import rate_hz, pitch_hz, echo_sec
+def _siren_value_text(key, v, mode=""):
+    from siren import rate_hz, pitch_hz, echo_sec, spinup_sec
+    if mode == "raid" and key == "rate":
+        return f"{spinup_sec(v):.1f} s"
+    if mode == "raid" and key == "depth":
+        return f"{int(round(v * 100))}%"
     if key == "rate":
         return f"{rate_hz(v):.1f} Hz"
     if key == "pitch":
@@ -645,19 +651,20 @@ class SirenWidget(QWidget):
         elif hit[0] == "sel":
             from siren import MODES, WAVES
             if hit[1] == "wave":
-                self.siren.wave = WAVES[(WAVES.index(self.siren.wave) + 1) % len(WAVES)]
+                if self.siren.mode != "raid":
+                    self.siren.wave = WAVES[(WAVES.index(self.siren.wave) + 1) % len(WAVES)]
             else:
                 self.siren.mode = MODES[(MODES.index(self.siren.mode) + 1) % len(MODES)]
             self.changed.emit()
         else:
-            self._drag = (hit[1], e.position().y(), getattr(self.siren, hit[1]))
+            self._drag = (hit[1], e.position().y(), getattr(self.siren, self.siren.knob_attr(hit[1])))
         self.update()
 
     def mouseMoveEvent(self, e):
         if self._drag is not None:
             key, y0, v0 = self._drag
             scale = 600.0 if e.modifiers() & Qt.KeyboardModifier.ShiftModifier else 150.0
-            setattr(self.siren, key, max(0.0, min(1.0, v0 + (y0 - e.position().y()) / scale)))
+            setattr(self.siren, self.siren.knob_attr(key), max(0.0, min(1.0, v0 + (y0 - e.position().y()) / scale)))
             self.update()
             return
         hit = self._hit(e.position())
@@ -678,7 +685,9 @@ class SirenWidget(QWidget):
     def mouseDoubleClickEvent(self, e):
         hit = self._hit(e.position())
         if hit and hit[0] == "knob":
-            setattr(self.siren, hit[1], dict(SIREN_KNOBS)[hit[1]])
+            attr = self.siren.knob_attr(hit[1])
+            from siren import DubSiren
+            setattr(self.siren, attr, getattr(DubSiren(), attr))
             self.changed.emit()
             self.update()
         else:
@@ -688,8 +697,9 @@ class SirenWidget(QWidget):
         hit = self._hit(e.position())
         if hit and hit[0] == "knob":
             step = 0.01 if e.modifiers() & Qt.KeyboardModifier.ShiftModifier else 0.04
-            v = getattr(self.siren, hit[1]) + step * (e.angleDelta().y() / 120.0)
-            setattr(self.siren, hit[1], max(0.0, min(1.0, v)))
+            attr = self.siren.knob_attr(hit[1])
+            v = getattr(self.siren, attr) + step * (e.angleDelta().y() / 120.0)
+            setattr(self.siren, attr, max(0.0, min(1.0, v)))
             self.changed.emit()
             self.update()
             e.accept()
@@ -699,7 +709,7 @@ class SirenWidget(QWidget):
         self.update()
 
     def tick(self):
-        lit = self.siren.on
+        lit = self.siren.on or self.siren._motor > 0.02      # air raid: lit while it spins down
         if lit or lit != self._lit:
             self._lit = lit
             self.update()
@@ -709,7 +719,7 @@ class SirenWidget(QWidget):
         th, lang = self.theme, self._lang()
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        on = self.siren.on
+        on = self.siren.on or self.siren._motor > 0.02
         paint_card(p, th, QRectF(self.rect()), QColor(self.accent) if on else None)
         p.setFont(_font(th, 10, True))
         p.setPen(self.accent)
@@ -723,6 +733,10 @@ class SirenWidget(QWidget):
             p.setFont(_font(th, 9, True))
             p.setPen(th.text)
             val = self.siren.wave if k == "wave" else self.siren.mode
+            if k == "wave" and self.siren.mode == "raid":
+                p.setPen(th.dim)              # the air-raid siren has its own sound
+                p.drawText(r, Qt.AlignmentFlag.AlignCenter, "—")
+                continue
             p.drawText(r, Qt.AlignmentFlag.AlignCenter, tr(SIREN_TEXT[val], lang) + "  ▾")
         br = QRectF(self.button_rect())
         hov = self._hover == ("btn", None)
@@ -746,14 +760,17 @@ class SirenWidget(QWidget):
         p.drawText(br.adjusted(0, -6, 0, -6), Qt.AlignmentFlag.AlignCenter, tr(SIREN_TEXT["button"], lang))
         p.setFont(_font(th, 8, True))
         p.drawText(br.adjusted(0, 18, 0, 0), Qt.AlignmentFlag.AlignCenter, tr(SIREN_TEXT["hold"], lang))
+        raid = self.siren.mode == "raid"
         for key, c, rad, _rect in self.knob_geoms():
-            v = getattr(self.siren, key)
+            v = getattr(self.siren, self.siren.knob_attr(key))
             khov = self._hover == ("knob", key) or (self._drag is not None and self._drag[0] == key)
             p.setFont(_font(th, 8, True))
             p.setPen(th.dim)
-            p.drawText(QRectF(c.x() - 30, c.y() - rad - 12, 60, 10), Qt.AlignmentFlag.AlignCenter, tr(SIREN_TEXT[key], lang))
+            name = {"rate": "spinup", "depth": "swell"}.get(key, key) if raid else key
+            p.drawText(QRectF(c.x() - 30, c.y() - rad - 12, 60, 10), Qt.AlignmentFlag.AlignCenter, tr(SIREN_TEXT[name], lang))
             paint_knob(p, th, c, rad, v, self.accent, True, khov)
             p.setFont(_font(th, 8))
             p.setPen(th.text)
-            p.drawText(QRectF(c.x() - 32, c.y() + rad, 64, 11), Qt.AlignmentFlag.AlignCenter, _siren_value_text(key, v))
+            p.drawText(QRectF(c.x() - 32, c.y() + rad, 64, 11), Qt.AlignmentFlag.AlignCenter,
+                       _siren_value_text(key, v, self.siren.mode))
         p.end()
