@@ -42,12 +42,18 @@ _ACTIONS = [
     ("goto_cue", "Play", "Ir al Cue", "Go to cue", True, False),
     ("seek_back", "Play", "Retroceder 1 beat", "Back 1 beat", True, False),
     ("seek_forward", "Play", "Avanzar 1 beat", "Forward 1 beat", True, False),
-    ("magic", "Pitch", "Beatmix ! (sincronizar)", "Beatmix ! (sync)", True, False),
+    ("magic", "Pitch", "Beatmix ! (sincronizar y arrancar en el beat)", "Beatmix ! (sync and start on the beat)", True, False),
+    ("magic_bpm", "Pitch", "Igualar BPM", "Match BPM", True, False),
+    ("nudge_back", "Pitch", "Ajuste fino atrás (onda)", "Nudge back (waveform)", True, True),
+    ("nudge_fwd", "Pitch", "Ajuste fino adelante (onda)", "Nudge forward (waveform)", True, True),
     ("pitch_up", "Pitch", "Pitch +", "Pitch +", True, False),
     ("pitch_down", "Pitch", "Pitch -", "Pitch -", True, False),
     ("pitch_bend_up", "Pitch", "Acelerar (mientras se pulsa)", "Bend up (while held)", True, True),
     ("pitch_bend_down", "Pitch", "Frenar (mientras se pulsa)", "Bend down (while held)", True, True),
     ("pitch_reset", "Pitch", "Resetear Pitch", "Reset pitch", True, False),
+    ("sync", "Pitch", "Sincronizar (BPM y fase)", "Sync (BPM and phase)", True, False),
+    *[(f"hotcue{i}", "Play", f"Hot cue {i}", f"Hot cue {i}", True, False) for i in range(1, 5)],
+    ("pfl", "Mix", "Escuchar por auriculares", "Headphone pre-listen", True, False),
     ("loop1", "Loop", "Loop de 1 beat", "1 beat loop", True, False),
     ("loop2", "Loop", "Loop de 2 beats", "2 beat loop", True, False),
     ("loop4", "Loop", "Loop de 4 beats", "4 beat loop", True, False),
@@ -151,8 +157,10 @@ DEFAULT_BINDINGS = [
     Binding("C", "cue"),
     Binding("Shift+C", "set_cue"),
     Binding("M", "magic"),
-    Binding("Left", "crossfader_left"),
-    Binding("Right", "crossfader_right"),
+    Binding("Left", "nudge_back"),
+    Binding("Right", "nudge_fwd"),
+    Binding("Shift+Left", "crossfader_left"),
+    Binding("Shift+Right", "crossfader_right"),
     Binding("Down", "crossfader_center"),
     Binding("A", "mix_now"),
     Binding("PgUp", "pitch_up"),
@@ -201,6 +209,22 @@ class ShortcutMap:
 
     def lookup(self, key: int, mods) -> Binding | None:
         return self._index.get(combo_text(key, mods))
+
+    def migrate_arrows(self):
+        """Settings from before 1.0.4: Left/Right moved the crossfader; now they nudge the
+        waveform and the crossfader goes to Shift+Left/Right (if those keys are free)."""
+        changed = False
+        for b in self.bindings:
+            if b.keys == "Left" and b.action == "crossfader_left":
+                b.action, changed = "nudge_back", True
+            elif b.keys == "Right" and b.action == "crossfader_right":
+                b.action, changed = "nudge_fwd", True
+        if changed:
+            used = {b.keys for b in self.bindings}
+            for keys, act in (("Shift+Left", "crossfader_left"), ("Shift+Right", "crossfader_right")):
+                if keys not in used:
+                    self.bindings.append(Binding(keys, act))
+            self._reindex()
 
     # ----- persistence (our format) -----
     def to_json(self) -> str:

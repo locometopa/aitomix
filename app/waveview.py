@@ -9,7 +9,7 @@ the same real-time scale and past a fixed centre playhead, so beat matching is v
     decks are in sync they join into one continuous line through the centre
   - cue point and active loop on each deck's half, played part dimmed
   - phase meter under the row: how far deck B's beat is from deck A's
-The stem buttons live in the Effects panel (panels.StemPadWidget).
+The stem buttons are the 'Stems' effect in the Effects panel (fxrack.FxUnit).
 """
 import math
 
@@ -201,6 +201,25 @@ class WaveformView:
                         p.setPen(Qt.PenStyle.NoPen)
                         p.drawPolygon(QPolygonF([QPointF(bx - 3, edge), QPointF(bx + 3, edge),
                                                  QPointF(bx, edge + 4 * inward)]))
+        # hot cues (controller pads): numbered red flags on this deck's half
+        hot = QColor("#FF3B30")
+        for i, hc in enumerate(getattr(d, "hotcues", ()) or ()):
+            if hc is None:
+                continue
+            hx = mid_x + (hc / SAMPLE_RATE - pos) / tps
+            if row.x() - 10 <= hx <= row.right():
+                p.setPen(QPen(hot, 1))
+                p.drawLine(QPointF(hx, top), QPointF(hx, bot))
+                fy = top if chan == 1 else bot - 11
+                p.setBrush(hot)
+                p.setPen(Qt.PenStyle.NoPen)
+                p.drawRect(QRectF(hx, fy, 9, 11))
+                f = QFont("Segoe UI")
+                f.setPixelSize(9)
+                f.setBold(True)
+                p.setFont(f)
+                p.setPen(QColor(12, 12, 14))
+                p.drawText(QRectF(hx, fy, 9, 11), Qt.AlignmentFlag.AlignCenter, str(i + 1))
         # cue point
         cx = mid_x + (d.cue_pos / SAMPLE_RATE - pos) / tps
         if row.x() <= cx <= row.right():

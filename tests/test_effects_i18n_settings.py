@@ -89,10 +89,12 @@ col.set_effect("brake"); ok(not E.decks[1].fx_echo, "Swapping slot switches the 
 ok(len(col.knob_geoms()) == 1, "Brake shows a single knob")
 # effects registry: every effect and parameter exists on the deck, defaults match the engine
 dk = Deck(1)
+std = [e for e in EFFECT_LIST if e.ui == "standard"]
 ok(all(hasattr(dk, "fx_" + e.key) and all(abs(getattr(dk, prm.attr) - prm.default) < 1e-9 for prm in e.params)
-       for e in EFFECT_LIST), "effects registry matches the deck (attributes + defaults)")
+       for e in std), "effects registry matches the deck (attributes + defaults)")
 ok(all(1 <= len(e.params) <= 3 and all(isinstance(prm.fmt(v), str) for prm in e.params for v in (0, 0.5, 1))
-       for e in EFFECT_LIST), "every effect has 1-3 knobs with readable values")
+       for e in std), "every effect has 1-3 knobs with readable values")
+ok("stems" in EFFECTS and EFFECTS["stems"].ui == "stems", "stems are in the effects catalogue")
 # mouse on a unit: pad click, knob drag / double-click / wheel
 from PySide6.QtGui import QMouseEvent as _ME, QWheelEvent as _WE
 from PySide6.QtCore import QPointF as _PF, QEvent as _EV, QPoint as _P
@@ -100,6 +102,7 @@ def mouse(wdg, kind, pt, mods=Qt.KeyboardModifier.NoModifier):
     btn = Qt.MouseButton.LeftButton if kind != _EV.Type.MouseMove else Qt.MouseButton.NoButton
     app.sendEvent(wdg, _ME(kind, pt, wdg.mapToGlobal(pt), btn, Qt.MouseButton.LeftButton, mods))
 u = P.fx_cols[4]                       # deck B, slot 2 (Flanger)
+u.set_effect("flanger")
 P.setCurrentIndex(3); app.processEvents()
 mouse(u, _EV.Type.MouseButtonPress, _PF(u.pad_rect().center()))
 ok(E.decks[2].fx_flanger, "click on the pad switches Flanger on (deck B)")

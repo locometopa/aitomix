@@ -49,7 +49,7 @@ from paths import user_data_dir
 from version import APP_NAME, UPDATE_REPO, __version__
 from shortcuts import ShortcutConfigDialog
 from effects import EFFECTS, DEFAULT_SLOTS
-from fxrack import FxRack, FxTheme, StemPadWidget
+from fxrack import FxRack, FxTheme
 import youtube
 
 AUDIO_EXTS = (".mp3", ".wav", ".wma", ".flac", ".ogg", ".m4a")
@@ -576,6 +576,8 @@ _EXTRA_STRINGS = {
     "StemDrums": {"Español": "BAT", "English": "DRM", "Français": "BAT", "German": "DRM"},
     "StemBass": {"Español": "BAJ", "English": "BAS", "Français": "BAS", "German": "BASS"},
     "StemOther": {"Español": "RES", "English": "OTH", "Français": "AUT", "German": "REST"},
+    "OptMidi": {"Español": "Controlador MIDI...", "English": "MIDI controller...",
+                "Français": "Contrôleur MIDI...", "German": "MIDI-Controller..."},
     "OptYouTube": {"Español": "YouTube", "English": "YouTube", "Français": "YouTube", "German": "YouTube"},
     "SrcLocal": {"Español": "Mi música", "English": "My music", "Français": "Ma musique", "German": "Meine Musik"},
     "SrcYouTube": {"Español": "YouTube", "English": "YouTube", "Français": "YouTube", "German": "YouTube"},
@@ -613,10 +615,6 @@ _EXTRA_STRINGS = {
                      "English": "The GPU or CPU in use shows after the first song is separated",
                      "Français": "Le GPU ou CPU utilisé s'affiche après la première chanson",
                      "German": "GPU oder CPU wird nach dem ersten Song angezeigt"},
-    "StemTip": {"Español": "Clic: quitar/poner esta parte · Clic derecho: solo esta parte (otra vez: todas) · Doble clic en A/B: todas",
-                "English": "Click: mute/unmute this part · Right-click: solo this part (again: all) · Double-click A/B: all parts",
-                "Français": "Clic : couper/remettre · Clic droit : solo (encore : toutes) · Double-clic sur A/B : toutes",
-                "German": "Klick: Teil stumm/an · Rechtsklick: nur dieser Teil (nochmal: alle) · Doppelklick auf A/B: alle"},
 }
 
 
@@ -1547,7 +1545,7 @@ class AtomixBrowserPanels(QStackedWidget):
                 wdg.setStyleSheet(ss)
         if getattr(self, "fx_theme", None) is not None:
             self.fx_theme.from_spec(s)
-            for wdg in [*self.fx_racks, *self.fx_cols, self.stem_pad]:
+            for wdg in [*self.fx_racks, *self.fx_cols]:
                 wdg.update()
         rc = getattr(s, "recolor", None)
         if rc is not None or getattr(self, "_recolored", False):
@@ -2277,11 +2275,8 @@ class AtomixBrowserPanels(QStackedWidget):
         self.fx_theme.from_spec(self.spec)
         self.fx_racks = [FxRack(self.engine, chan, DEFAULT_SLOTS, self.fx_theme, self.lang) for chan in (1, 2)]
         self.fx_cols = [u for r in self.fx_racks for u in r.units]   # 3 per deck (shortcuts effect1..3)
-        # Centre column (empty in the original): stem mutes for both decks
-        self.stem_pad = StemPadWidget(self.engine, self.fx_theme)
-        self.stem_pad.setToolTip(extra_string(self.lang, "StemTip"))
         lay.addWidget(self.fx_racks[0], 1)
-        lay.addWidget(self.stem_pad)
+        lay.addSpacing(8)
         lay.addWidget(self.fx_racks[1], 1)
         self.addWidget(w)
 
@@ -2442,6 +2437,7 @@ class AtomixBrowserPanels(QStackedWidget):
             ("skin", "Skins", "Cambiar Skin...", None, self._open_skin_dialog, "Skin"),
             ("visuals", "Visuals", "Seleccionar Plugin Visual...", None, self._open_visuals_dialog, "Visuals"),
             ("shortcuts", "Shortcuts", "Atajos de Teclado...", None, self._open_shortcuts_dialog, "Shortcuts"),
+            ("midi", None, "Controlador MIDI...", None, self._open_midi_dialog, None),
             ("history", "History", "Historial...", None, self._save_history_dialog, "History"),
             ("website", "WebSite", "Página Web...", None, lambda: webbrowser.open("https://www.virtualdj.com"), "WebSite"),
             ("language", None, "Language", lambda: (None, f": {self.lang.lang_name}"), self._cyc_language, None),
@@ -2494,7 +2490,7 @@ class AtomixBrowserPanels(QStackedWidget):
         name_key, name_def, val_fn, tt_key = self._opt_defs[key]
         row = self._opt_rows[key]
         extra_names = {"updates": "CheckUpdates", "waveform": "OptWaveform", "ai_stems": "OptAiStems",
-                       "youtube": "OptYouTube"}
+                       "youtube": "OptYouTube", "midi": "OptMidi"}
         name = self.lang.get("Options", name_key, name_def) if name_key else (
             extra_string(self.lang, extra_names[key]) if key in extra_names else name_def)
         row.setName(name.strip())
@@ -2533,6 +2529,11 @@ class AtomixBrowserPanels(QStackedWidget):
         """' · GPU' / ' · CPU' after 'Stems IA: Activo' once the AI has run."""
         dev = self.ai_device() if self.opt_ai_stems != "off" else ""
         return "" if not dev else (" · CPU" if dev == "CPU" else " · GPU")
+
+    def set_stem_labels(self, labels: dict):
+        self.fx_theme.stem_labels.update(labels)
+        for u in self.fx_cols:
+            u.update()
 
     def _cyc_youtube(self):
         self.opt_youtube = not self.opt_youtube
@@ -2706,6 +2707,23 @@ class AtomixBrowserPanels(QStackedWidget):
         self._refresh_all_options()
         self._refresh_record_rows()
 
+    def _open_midi_dialog(self):
+        ctrl = getattr(self, "midi_controller", None)
+        if ctrl is not None:
+            from midi import MidiDialog
+            MidiDialog(ctrl, self.lang, self.window()).exec()
+
+    def move_selection(self, delta: int):
+        """Controller BROWSE knob: moves the selection in the list on screen."""
+        table = self.search_stack.currentWidget() if self.currentIndex() == 1 else self.files_table
+        n = table.rowCount()
+        if n == 0:
+            return
+        cur = table.currentRow()
+        row = min(n - 1, max(0, (cur if cur >= 0 else -1) + delta))
+        table.setCurrentCell(row, 0)
+        table.scrollToItem(table.item(row, 0))
+
     def _open_sound_dialog(self):
         SoundConfigDialog(self.engine, self.ui_dir, self.lang, self).exec()
 
@@ -2745,7 +2763,6 @@ class AtomixBrowserPanels(QStackedWidget):
     def _on_tick(self):
         for col in self.fx_cols:
             col.tick()
-        self.stem_pad.tick()
         for i, strip in enumerate(self.sample_strips):
             strip.vu.setLevel(self.engine.sample_levels[i])
         e = self.engine

@@ -22,6 +22,8 @@ from skin_parser import parse_atomix_skin  # noqa: E402
 
 SKINS = os.path.join(ROOT, "assets", "Skins")
 W, H = 800, 1625
+NAME = "Moderna"      # skin file name / footer (make_party_skin.py reuses this generator)
+SUBTITLE = "DJ MIXER"
 
 # ---- palette ----
 BG = QColor("#0D0F13")
@@ -76,7 +78,7 @@ def draw_background(p):
     rrect(p, 23, 327, 754, 255, 10, QColor("#101217"), EDGE)
     p.setFont(font(9))
     p.setPen(QColor("#3A4150"))
-    p.drawText(QRectF(0, 584, W, 14), Qt.AlignmentFlag.AlignCenter, "AITOMIX  ·  Moderna")
+    p.drawText(QRectF(0, 584, W, 14), Qt.AlignmentFlag.AlignCenter, f"AITOMIX  ·  {NAME}")
 
 
 def draw_platter(p, chan):
@@ -180,7 +182,7 @@ def draw_mixer_static(p, skin):
     p.drawText(QRectF(330, 124, 140, 30), Qt.AlignmentFlag.AlignCenter, "AITOMIX")
     p.setFont(font(8))
     p.setPen(MUTED)
-    p.drawText(QRectF(330, 150, 140, 14), Qt.AlignmentFlag.AlignCenter, "DJ MIXER")
+    p.drawText(QRectF(330, 150, 140, 14), Qt.AlignmentFlag.AlignCenter, SUBTITLE)
     for tz in skin.textzones:
         if tz.chan == 0:
             rrect(p, tz.x - 4, tz.y - 3, tz.w + 8, tz.h + 6, 5, QColor("#07080A"), EDGE)
@@ -387,8 +389,13 @@ def mask_circle(p, x, y, size):
     p.drawEllipse(QRectF(x, y, size, size))
 
 
+def button_mask(p, b, x, y):
+    """Clip/mouse mask of a button (round here; other skins override it)."""
+    mask_circle(p, x, y, b.w)
+
+
 # ---------------------------------------------------------------- main
-def main():
+def main(browser=None, title=None):
     app = QGuiApplication.instance() or QGuiApplication(sys.argv)  # noqa: F841
     skin = parse_atomix_skin(os.path.join(SKINS, "Default.xml"))
     img = QImage(W, H, QImage.Format.Format_RGB32)
@@ -481,7 +488,7 @@ def main():
     masks_done = set()
     for b in skin.buttons:
         if b.clipmask and b.clipmask not in masks_done:
-            mask_circle(p, b.clipmask[0], b.clipmask[1], b.w)
+            button_mask(p, b, b.clipmask[0], b.clipmask[1])
             masks_done.add(b.clipmask)
     for s in skin.sliders:
         for m in (s.clipmask, s.mousemask):
@@ -518,9 +525,9 @@ def main():
         p.fillRect(x, y, r.w, r.h, g)
     p.end()
 
-    img.convertToFormat(QImage.Format.Format_RGB888).save(os.path.join(SKINS, "Moderna.bmp"), "BMP")
-    write_xml()
-    print("OK:", os.path.join(SKINS, "Moderna.bmp"), "+ Moderna.xml")
+    img.convertToFormat(QImage.Format.Format_RGB888).save(os.path.join(SKINS, f"{NAME}.bmp"), "BMP")
+    write_xml(browser or BROWSER, title or f"AITOMIX {NAME}")
+    print("OK:", os.path.join(SKINS, f"{NAME}.bmp"), f"+ {NAME}.xml")
 
 
 BROWSER = (
@@ -541,21 +548,22 @@ BROWSER = (
 )
 
 
-def write_xml():
+def write_xml(browser=None, title="AITOMIX Moderna"):
     import re
+    browser = browser or BROWSER
     with open(os.path.join(SKINS, "Default.xml"), "rb") as f:
         xml = f.read().decode("cp1252")
-    xml = xml.replace('name="Atomix Default Skin"', 'name="AITOMIX Moderna"', 1)
+    xml = xml.replace('name="Atomix Default Skin"', f'name="{title}"', 1)
     xml = xml.replace("- (c)2001 - Paul Teyssier - Paris - Atomix Productions - skins@atomixmp3.com -",
-                      "AITOMIX Moderna - layout based on the AtomixMP3 default skin")
+                      f"{title} - layout based on the AtomixMP3 default skin")
     xml, n = re.subn(r"(<browser>.*?<pos [^>]*/>\s*\n)(.*?)(\t\t<colormatrix)",
-                     lambda m: m.group(1) + BROWSER + m.group(3), xml, count=1, flags=re.S)
+                     lambda m: m.group(1) + browser + m.group(3), xml, count=1, flags=re.S)
     if n != 1:
         sys.exit("could not find the <browser> block in Default.xml")
     xml = xml.replace('font="tahoma"', 'font="Segoe UI"')
     xml = xml.replace('color="blue"', 'color="#38D39F"')
     xml = xml.replace('color="#F0F0FF"', 'color="#F2F4F8"').replace('color="#CCCCFF"', 'color="#9AA3B5"')
-    with open(os.path.join(SKINS, "Moderna.xml"), "wb") as f:
+    with open(os.path.join(SKINS, f"{NAME}.xml"), "wb") as f:
         f.write(xml.encode("cp1252"))
 
 

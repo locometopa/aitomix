@@ -424,6 +424,7 @@ class Deck:
 
         self.pos = 0.0  # float sample index
         self.cue_pos = 0.0
+        self.hotcues: list[float | None] = [None] * 4   # controller pads (HOT CUE mode)
         self.playing = False
 
         # Controls (normalized 0.0 .. 1.0, center = 0.5)
@@ -515,6 +516,20 @@ class Deck:
     def set_stem(self, key: str, on: bool):
         self.stem_on[key] = bool(on)
 
+    def hotcue(self, i: int):
+        """Hot cue i (0-3): sets it at the current position the first time, then jumps to it."""
+        with self.lock:
+            if self.samples is None or not 0 <= i < len(self.hotcues):
+                return
+            if self.hotcues[i] is None:
+                self.hotcues[i] = float(self.pos)
+            else:
+                self.pos = float(self.hotcues[i])
+
+    def clear_hotcue(self, i: int):
+        if 0 <= i < len(self.hotcues):
+            self.hotcues[i] = None
+
     def toggle_stem(self, key: str):
         self.stem_on[key] = not self.stem_on[key]
 
@@ -580,6 +595,7 @@ class Deck:
             self.auto_gain = ag
             self.pos = 0.0
             self.cue_pos = 0.0
+            self.hotcues = [None] * 4
             self.playing = False
             self.loop_beats = 0
             self.fx_brake = False
@@ -986,6 +1002,8 @@ class AudioEngine(QObject):
         super().__init__()
         self.decks = {1: Deck(1), 2: Deck(2)}
         self.crossfader = 0.5  # 0.0 = Deck 1, 1.0 = Deck 2
+        self.master_gain = 1.0    # master volume (controller MAIN knob)
+        self.pfl_chan: int | None = None   # headphone pre-listen chosen on a controller (None = auto)
         self.crossfader_mode = "Smooth"  # Smooth, Full, Cut
         self.pitch_range = 0.08  # 0.08 (±8%) or 0.34 (±34%)
         self.eq_enabled = True
@@ -1065,6 +1083,8 @@ class AudioEngine(QObject):
 
     @property
     def cue_chan(self) -> int:
+        if self.pfl_chan in (1, 2):
+            return self.pfl_chan
         return 2 if self.crossfader < 0.5 else 1
 
     def _open_stream(self, device, callback, channels: int = 2):
@@ -1240,8 +1260,11 @@ class AudioEngine(QObject):
         with self._sample_lock:
             self._active_samples.append(SampleVoice(data, volume=volume, pad_idx=pad_idx))
 
-    def magic_sync(self, chan: int):
-        """Exact AtomixMP3 'Magic' (Beatmix!) button: matches BPM and aligns beat phase."""
+    def magic_sync(self, chan: int, align: bool | None = None, start: bool = False):
+        """AtomixMP3 'Magic' (Beatmix!) button: matches the BPM of the other deck.
+        align: also line up the beat phase (None = the 'Auto Sincronización' option).
+        start: if this deck is paused and the other one plays, start it right on the beat
+        (left click on the wand); right click = BPM only."""
         other = 2 if chan == 1 else 1
         d = self.decks[chan]
         o = self.decks[other]
@@ -1253,8 +1276,11 @@ class AudioEngine(QObject):
         new_pitch = 0.5 + (delta / (2.0 * self.pitch_range))
         with d.lock:
             d.pitch = float(np.clip(new_pitch, 0.0, 1.0))
+            if align is None:
+                align = self.auto_sync
+            starting = start and not d.playing and o.playing
             # Align beat phase
-            if self.auto_sync:
+            if align or starting:
                 target_phase = o.beat_phase()
                 cur_phase = d.beat_phase()
                 diff = target_phase - cur_phase
@@ -1264,6 +1290,8 @@ class AudioEngine(QObject):
                     diff += 1.0
                 beat_samples = (60.0 / d.bpm) * SAMPLE_RATE
                 d.pos = float(np.clip(d.pos + diff * beat_samples, 0.0, len(d.samples) - 1))
+            if starting:
+                d.playing = True
 
     def trigger_automix(self):
         """Smoothly crossfades to the opposite deck and starts it if paused."""
@@ -1373,6 +1401,8 @@ class AudioEngine(QObject):
                 self._active_samples = still
 
         # Soft clip & convert to int16
+        if self.master_gain != 1.0:
+            mix *= float(self.master_gain)
         mix = np.tanh(mix).astype(np.float32, copy=False)
         self._bus = (r1, r2, smp_bus, mix)
         self.master_level = float(min(1.0, np.sqrt(np.mean(mix * mix)) * 2.8))

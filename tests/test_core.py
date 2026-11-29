@@ -26,7 +26,35 @@ fw=app.focusWidget(); print("focus:",type(fw).__name__)
 d=w.engine.decks[1]; d.playing=False
 QTest.keyClick(fw, Qt.Key.Key_Space); app.processEvents(); ok(d.playing, "Space via focused table toggles play")
 QTest.keyClick(fw, Qt.Key.Key_Tab); app.processEvents(); ok(w.active_deck==2, "Tab switches active deck")
-xf=w.engine.crossfader; QTest.keyClick(app.focusWidget(), Qt.Key.Key_Right); ok(w.engine.crossfader>xf, "Right arrow moves crossfader")
+d2=w.engine.decks[2]
+if d2.samples is None: w.load_track_to_deck(d.path, 2); app.processEvents()
+d2.playing=False; p0=d2.pos; xf=w.engine.crossfader
+QTest.keyClick(app.focusWidget(), Qt.Key.Key_Right); app.processEvents()
+ok(abs((d2.pos-p0)/44100-0.010)<1e-3 and w.engine.crossfader==xf, f"Right arrow nudges the paused active deck 10 ms ({(d2.pos-p0)/44.1:.1f} ms), crossfader untouched")
+QTest.keyClick(app.focusWidget(), Qt.Key.Key_Right, Qt.KeyboardModifier.ShiftModifier); app.processEvents()
+ok(w.engine.crossfader>xf, "Shift+Right moves the crossfader")
+d2.playing=True
+QTest.keyPress(app.focusWidget(), Qt.Key.Key_Left); app.processEvents(); bend=d2.pitch_bend
+QTest.keyRelease(app.focusWidget(), Qt.Key.Key_Left); app.processEvents()
+ok(bend<0 and d2.pitch_bend==0, f"Left arrow while playing: slight slow-down while held ({bend:+.2f})")
+d2.playing=False
+# saved shortcuts from before: Left/Right = crossfader are moved to the fine adjustment
+from shortcuts import ShortcutMap, Binding
+sm=ShortcutMap(); sm.set_bindings([Binding("Left","crossfader_left"),Binding("Right","crossfader_right"),Binding("Space","play_pause")])
+sm.migrate_arrows()
+acts={b.keys:b.action for b in sm.bindings}
+ok(acts.get("Left")=="nudge_back" and acts.get("Right")=="nudge_fwd" and acts.get("Shift+Left")=="crossfader_left", f"old saved arrows migrated: {acts}")
+# wand: right = BPM only, left = BPM + phase + start on the beat
+e=w.engine; a,b=e.decks[1],e.decks[2]
+if a.samples is not None and b.samples is not None:
+    b.playing=False; a.playing=True; a.pos=44100*10.0; b.pos=44100*5.0+1234
+    b.pitch=0.5; e.magic_sync(2, align=False)
+    ok(abs(b.effective_bpm(e.pitch_range)-a.effective_bpm(e.pitch_range))<0.05 and not b.playing and b.pos==44100*5.0+1234,
+       "wand right-click: same BPM, position and play state untouched")
+    e.magic_sync(2, align=True, start=True)
+    ph=(b.beat_phase()-a.beat_phase()); ph-=round(ph)
+    ok(b.playing and abs(ph)<0.01, f"wand left-click: starts the paused deck in phase (offset {ph:+.3f} beat)")
+    a.playing=b.playing=False
 w.panels.setCurrentIndex(1); w.panels.search_edit.setFocus(); app.processEvents()
 pd=w.engine.decks[2].playing
 QTest.keyClicks(w.panels.search_edit, "s p"); ok(w.panels.search_edit.text()=="s p" and w.engine.decks[2].playing==pd, "typing in search box not hijacked")

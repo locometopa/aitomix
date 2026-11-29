@@ -40,6 +40,8 @@ from updater import UpdateChecker, download_installer, launch_installer, updates
 
 SETTINGS_ORG = "AtomixMP3Replica"
 SETTINGS_APP = "AtomixMP3"
+NUDGE_BEND = 0.02        # arrow keys while playing: +-2 % speed while held (fine beat matching)
+NUDGE_STEP_SEC = 0.010   # arrow keys while paused: 10 ms per press / key repeat
 INSTANCE_SERVER = f"AtomixMP3Replica-{os.environ.get('USERNAME', 'user')}"
 
 # Skin actions -> <ToolTips> keys in the language files ('Info-Burbujas')
@@ -126,8 +128,14 @@ class AtomixMP3Window(QWidget):
 
         # Embedded Browser Panels inside <browser> rect
         self.panels = AtomixBrowserPanels(self.engine, self.lang, assets_dir, self.skin.browser, self)
-        self.panels.stem_pad.model_progress = lambda: self.stems.download_progress
+        self.panels.fx_theme.model_progress = lambda: self.stems.download_progress
         self.panels.ai_device = lambda: self.stems.device
+        # MIDI DJ controller (Numark Party Mix profile; other controls can be learnt)
+        from midi import MidiController
+        self.midi = MidiController(self)
+        self.panels.midi_controller = self.midi
+        if not selftest:
+            self.midi.scan()
         self._shown_ai_device = ""
         self.stems.changed.connect(self._on_stems_changed)
         self.panels.setGeometry(self.skin.browser.x, self.skin.browser.y, self.skin.browser.w, self.skin.browser.h)
@@ -332,6 +340,7 @@ class AtomixMP3Window(QWidget):
             self.save_settings()
         self.engine.stop_recording()
         self.stems.stop()
+        self.midi.close()
         self.engine.stop()
         self.panels.bpm.shutdown()
         QApplication.instance().removeEventFilter(self)
@@ -366,8 +375,7 @@ class AtomixMP3Window(QWidget):
             self.stems.use_gpu = use_gpu
             self.stems._sep = None  # recreated with the new provider on the next separation
         names = {"vocals": "StemVocals", "drums": "StemDrums", "bass": "StemBass", "other": "StemOther"}
-        self.panels.stem_pad.set_labels({k: extra_string(self.lang, v) for k, v in names.items()},
-                                        extra_string(self.lang, "StemTip"))
+        self.panels.set_stem_labels({k: extra_string(self.lang, v) for k, v in names.items()})
 
     def _install_qt_translation(self):
         """Qt's own strings (key names like 'Espacio', Yes/No buttons) in the app language."""
@@ -411,6 +419,8 @@ class AtomixMP3Window(QWidget):
             pass
         try:
             self.shortcuts.from_json(st.value("shortcuts", "", str))
+            if st.value("shortcuts_rev", 0, int) < 2:
+                self.shortcuts.migrate_arrows()   # Left/Right: crossfader -> fine adjustment
         except (ValueError, TypeError, KeyError):
             pass
         # Sound cards are stored by name (PortAudio indices change between sessions)
@@ -446,6 +456,7 @@ class AtomixMP3Window(QWidget):
         st.setValue("skin", self._rel_asset(self.skin_path))
         st.setValue("options", json.dumps(self.panels.get_settings()))
         st.setValue("shortcuts", self.shortcuts.to_json())
+        st.setValue("shortcuts_rev", 2)
         labels = dict(list_output_devices())
         st.setValue("device", labels.get(e.output_device, ""))
         st.setValue("cue_device", labels.get(e.cue_device, ""))
@@ -931,6 +942,10 @@ class AtomixMP3Window(QWidget):
         if event.button() == Qt.MouseButton.RightButton:
             # rightclick="bend" = momentary: acts while held, springs back on release
             b = self._hit_button(pt)
+            if b and b.action == "magic":
+                self.engine.magic_sync(b.chan, align=False)   # right click: BPM only
+                self.update()
+                return
             if b and b.rightclick == "bend" and b.action.startswith("loop"):
                 d = self.engine.decks.get(b.chan)
                 if d and d.samples is not None:
@@ -1106,7 +1121,8 @@ class AtomixMP3Window(QWidget):
                     else:
                         d.cue_pos = d.pos
             elif act == "magic":
-                self.engine.magic_sync(b.chan)
+                # left click: BPM + beat phase, and a paused deck starts right on the beat
+                self.engine.magic_sync(b.chan, align=True, start=True)
             elif act == "pitch_reset":
                 d.pitch = 0.5
             elif act == "select":
@@ -1198,6 +1214,9 @@ class AtomixMP3Window(QWidget):
             if b is not None:
                 if not event.isAutoRepeat():
                     self._run_binding(b, pressed=(et == QEvent.Type.KeyPress), key=event.key())
+                elif et == QEvent.Type.KeyPress and b.action in ("nudge_back", "nudge_fwd"):
+                    self.execute_action(b.action, b.deck, True)   # held arrow keeps nudging
+                    self.update()
                 return True
         return super().eventFilter(obj, event)
 
@@ -1281,7 +1300,25 @@ class AtomixMP3Window(QWidget):
                 step = beat if action == "seek_forward" else -beat
                 d.pos = float(np.clip(d.pos + step, 0, len(d.samples) - 1))
         elif action == "magic":
-            e.magic_sync(chan)
+            e.magic_sync(chan, align=True, start=True)
+        elif action == "magic_bpm":
+            e.magic_sync(chan, align=False)
+        elif action == "sync":
+            e.magic_sync(chan, align=True)                    # controller SYNC: BPM + phase
+        elif action in ("hotcue1", "hotcue2", "hotcue3", "hotcue4"):
+            d.hotcue(int(action[-1]) - 1)
+        elif action == "pfl":
+            e.pfl_chan = None if e.pfl_chan == chan else chan  # headphone pre-listen of this deck
+        elif action in ("nudge_back", "nudge_fwd"):
+            # fine adjustment: playing = slight bend while held; paused = move 10 ms per press
+            sign = 1.0 if action == "nudge_fwd" else -1.0
+            if not pressed:
+                d.pitch_bend = 0.0
+            elif d.playing:
+                d.pitch_bend = sign * NUDGE_BEND
+            elif d.samples is not None:
+                with d.lock:
+                    d.pos = float(np.clip(d.pos + sign * NUDGE_STEP_SEC * SAMPLE_RATE, 0.0, len(d.samples) - 1))
         elif action == "pitch_up":
             d.pitch = min(1.0, d.pitch + 0.0125)
         elif action == "pitch_down":

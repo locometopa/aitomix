@@ -215,32 +215,37 @@ z0 = wv.sec_window; wv.zoom(3); wv.zoom(-100)
 ok(wv.sec_window == 24.0 and z0 == 8.0, "wheel zoom, clamped")
 wv.sec_window = 8.0
 
-# stems pad in the Effects panel
-pad = win.panels.stem_pad
-win.panels.setCurrentIndex(3); app.processEvents()
-ok(pad.isVisible() and pad.height() > 120 and all(c.width() >= 92 for c in win.panels.fx_cols),
-   f"stems pad in the Effects panel ({pad.width()}x{pad.height()}), effect columns not squeezed")
-def pad_click(chan, key, button=Qt.MouseButton.LeftButton, double=False):
-    rect = pad.deck_rects()[chan][0] if key is None else pad.deck_rects()[chan][1][key]
-    pt = QPointF(rect.center())
-    kind = QEvent.Type.MouseButtonDblClick if double else QEvent.Type.MouseButtonPress
-    ev = QMouseEvent(kind, pt, pad.mapToGlobal(pt), button, button, Qt.KeyboardModifier.NoModifier)
-    (pad.mouseDoubleClickEvent if double else pad.mousePressEvent)(ev)
-heads = pad.deck_rects()
-ok(all(r_.bottom() < pad.height() for _, b in heads.values() for r_ in b.values()), "all stem buttons inside the pad")
-pad_click(1, "drums")
-ok(not d1.stem_on["drums"], "click on BAT mutes the drums of deck A")
-pad_click(1, "drums")
+# stems = one more effect in the Effects panel slots
+P = win.panels
+P.setCurrentIndex(3); app.processEvents()
+units = {chan: next(u for u in P.fx_cols if u.chan == chan and u.effect == "stems") for chan in (1, 2)}
+ok(all(u.isVisible() and u.is_stems for u in units.values()) and not hasattr(P, "stem_pad"),
+   "stems are an effect in a slot of each deck (no centre column)")
+def stem_mouse(chan, key, kind, button=Qt.MouseButton.LeftButton):
+    u = units[chan]
+    pt = QPointF(u.stem_rects()[key].center())
+    ev = QMouseEvent(kind, pt, u.mapToGlobal(pt), button, button, Qt.KeyboardModifier.NoModifier)
+    {QEvent.Type.MouseButtonPress: u.mousePressEvent, QEvent.Type.MouseButtonRelease: u.mouseReleaseEvent,
+     QEvent.Type.MouseButtonDblClick: u.mouseDoubleClickEvent}[kind](ev)
+press, release = QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonRelease
+ok(all(r_.bottom() < units[1].height() for r_ in units[1].stem_rects().values()), "all stem buttons inside the unit")
+stem_mouse(1, "drums", press); stem_mouse(1, "drums", release)
+ok(not d1.stem_on["drums"] and units[1].is_on(), "click on BAT mutes the drums of deck A (unit lit)")
+stem_mouse(1, "drums", press); stem_mouse(1, "drums", release)
 ok(d1.stem_on["drums"], "click again: drums back")
-pad_click(2, "vocals", Qt.MouseButton.RightButton)
-ok([d2.stem_on[k] for k in STEM_KEYS] == [False, False, False, True], "right-click on VOZ of deck B: vocals solo")
-pad_click(2, "vocals", Qt.MouseButton.RightButton)
-ok(all(d2.stem_on.values()), "right-click again on the soloed VOZ: all parts back (reset)")
-pad_click(2, "drums", Qt.MouseButton.RightButton)
-ok([d2.stem_on[k] for k in STEM_KEYS] == [True, False, False, False], "right-click on BAT: drums solo")
-pad_click(2, None, double=True)
-ok(all(d2.stem_on.values()), "double-click on the B header: all parts back")
-pad.tick(); pad.grab()
+d2.set_stem("bass", False)
+stem_mouse(2, "vocals", press, Qt.MouseButton.RightButton)
+ok([d2.stem_on[k] for k in STEM_KEYS] == [False, False, False, True], "right button held on VOZ: vocals only")
+stem_mouse(2, "vocals", release, Qt.MouseButton.RightButton)
+ok([d2.stem_on[k] for k in STEM_KEYS] == [True, False, True, True], "right button let go: parts as they were")
+d2.set_stem("bass", True)
+win.execute_action("effect3", "right")
+ok(not d2.stem_on["vocals"] and all(d2.stem_on[k] for k in ("drums", "bass", "other")),
+   "shortcut 'Efecto 3' on the stems slot: instrumental")
+units[2].set_effect("echo")
+ok(all(d2.stem_on.values()) and not units[2].is_stems, "replacing the stems by another effect gives the whole song back")
+units[2].set_effect("stems")
+units[1].tick(); units[1].grab()
 win.execute_action("stem_acapella", "left")
 ok([d1.stem_on[k] for k in STEM_KEYS] == [False, False, False, True], "shortcut action: acapella")
 win.execute_action("stem_instrumental", "left")
@@ -254,7 +259,7 @@ win.panels._cyc_waveform()
 
 # ---------- skins ----------
 default = parse_atomix_skin(os.path.join(ASSETS, "Skins", "Default.xml"))
-for name in ("Moderna", "Negro"):
+for name in ("Moderna", "Negro", "Party"):
     sk = parse_atomix_skin(os.path.join(ASSETS, "Skins", name + ".xml"))
     ok(not sk.image.isNull() and sk.image.height() == default.image.height()
        and [b.action for b in sk.buttons] == [b.action for b in default.buttons], f"{name}: every control of the original")
@@ -267,6 +272,16 @@ ok(mod.is_mask_opaque(song.clipmask, 87 + 81, 87) and not mod.is_mask_opaque(son
    "Moderna: the position ring is lit only on the ring")
 bg = mod.image.pixelColor(400, 450)
 ok(bg.value() < 40, f"Moderna: dark panels ({bg.name()})")
+party = parse_atomix_skin(os.path.join(ASSETS, "Skins", "Party.xml"))
+sync = next(b for b in party.buttons if b.action == "magic" and b.chan == 1)
+ok(party.is_mask_opaque(sync.clipmask, sync.w // 2, sync.h // 2) and not party.is_mask_opaque(sync.clipmask, 1, 1),
+   "Party: SYNC is a framed rectangle (its own mask)")
+px = party.image.pixelColor(sync.x + sync.w // 2, sync.y + 12)
+ok(px.blue() > px.red(), f"Party: SYNC drawn in blue ({px.name()})")
+win.load_skin(os.path.join(ASSETS, "Skins", "Party.xml")); pump(0.1)
+ok(win.skin.name == "AITOMIX Party", "Party skin loads in the window")
+win.engine.decks[1].hotcues[0] = win.engine.decks[1].pos + 44100
+win.grab()
 win.load_skin(os.path.join(ASSETS, "Skins", "Moderna.xml")); pump(0.1)
 ok(win.skin.name == "AITOMIX Moderna", "Moderna skin loads in the window")
 shot = win.grab().toImage()

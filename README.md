@@ -15,15 +15,17 @@ app/            código
   effects.py      catálogo de efectos (nombre, categoría, parámetros) para el panel Efectos
   fxrack.py       panel Efectos: rack por plato (selector, ON, potenciómetros) + columna de stems
   youtube.py      YouTube como fuente: búsqueda y carga en memoria (yt-dlp), autoactualización de yt-dlp
+  midi.py         controladores MIDI (WinMM, sin paquetes extra): perfiles, pads, jog, LEDs, aprender
   stems.py        stems: rápidos por EQ al cargar, luego IA (Demucs) en segundo plano + caché
   stems_demucs.py separación con Demucs (htdemucs) en ONNX Runtime (GPU DirectML o CPU)
   updater.py      actualizaciones desde GitHub Releases
   version.py      versión y repositorio de actualizaciones
   paths.py        rutas (recursos / datos de usuario)
-assets/         skins (Default, Negro, Moderna), idiomas, samples, canciones de demo, UI original
+assets/         skins (Default, Negro, Moderna, Party), idiomas, samples, canciones de demo, UI original
+  Controllers/    perfiles de controladores MIDI (numark_party_mix.json)
   models/         htdemucs.onnx (no está en git: 174 MB; ver abajo)
 installer/      build.ps1, aitomix.spec (PyInstaller), aitomix.iss (Inno Setup), icono
-tools/          generadores de las skins Negro/Moderna y exportación/comprobación de Demucs
+tools/          generadores de las skins Negro/Moderna/Party y exportación/comprobación de Demucs
 tests/          pruebas (python tests/run_all.py)
 ```
 
@@ -58,9 +60,9 @@ py -3.12 -m venv .venv-export
   en la de abajo; sincronizados, forman una sola línea. Cue en amarillo, loop en verde, y
   debajo una barra de fase: verde = en fase, amarillo/rojo = desfasado. La rueda del ratón
   hace zoom; arrastrar en la mitad de arriba hace scratch en A, en la de abajo en B.
-- **Stems** (pestaña Efectos, columna *STEMS* entre los efectos de A y B: VOZ / BAT / BAJ /
-  RES por plato; clic quita/pone, clic derecho = solo esa parte, doble clic en A/B = todas; o
-  atajos de teclado *Stems*): al cargar una canción hay stems rápidos por EQ en un par de segundos; después
+- **Stems** (un efecto más: en la pestaña Efectos se elige *Stems* en cualquier hueco de un plato;
+  VOZ / BAT / BAJ / RES: clic quita/pone, clic derecho mantenido = solo esa parte mientras se
+  pulsa; o atajos de teclado *Stems*): al cargar una canción hay stems rápidos por EQ en un par de segundos; después
   Demucs separa los reales en segundo plano (el porcentaje sale junto al BPM) y cambian solos
   a **IA**. Quedan en caché en `%APPDATA%\AITOMIX\stems` (máx. 3 GB). Opciones → *Stems IA*:
   Activo (GPU con DirectML, o CPU si no hay) / Solo CPU / Inactivo. Con varias GPU (portátiles con
@@ -81,6 +83,26 @@ Usa [yt-dlp](https://github.com/yt-dlp/yt-dlp). YouTube cambia a menudo; cuando 
 falla, la app baja la última versión de yt-dlp de PyPI (comprobando su SHA-256) a
 `%APPDATA%\AITOMIX\yt-dlp` y la usa al volver a abrirse (también lo mira en segundo plano cada
 3 días). Sacar el audio de YouTube va contra sus condiciones de uso: es para uso personal.
+
+## Controles
+
+- **Varita (Beatmix)**: clic izquierdo = iguala el BPM, alinea el beat y, si el plato está
+  parado y el otro suena, arranca justo en el beat; clic derecho = solo iguala el BPM.
+- **Flechas ← →**: ajuste fino de la onda del plato activo (sonando: frena/acelera un 2 %
+  mientras se mantiene; parado: mueve 10 ms por pulsación). El crossfader pasa a Mayús+← →.
+
+## Controlador MIDI (Numark Party Mix)
+
+Se conecta solo al enchufarlo (perfil `assets/Controllers/numark_party_mix.json`, números MIDI
+tomados del mapeo público de Mixxx). PLAY / CUE / SYNC, faders, LEVEL / TREBLE / BASS,
+crossfader, MAIN, auriculares (botones de pre-escucha, volumen y mezcla), BROWSE (girar =
+mover la lista, pulsar = cargar en el plato libre), LOAD 1 / 2, plato (sonando: acelerar /
+frenar; parado: buscar; modo scratch: scratch). PAD MODE: *Hot Cue* (4 hot cues por plato,
+marcados en la onda), *Loop* (1 / 2 / 4 / 8 beats), *Sample* (samples 1-4 en A, 5-8 en B),
+*Effect* (pads 1-3 = huecos de efectos del plato, pad 4 = quitar/poner la voz). Los LEDs
+siguen el estado. El knob FILTER no está en el mapeo público: Opciones → *Controlador MIDI...*
+→ seleccionarlo → *Aprender* y girarlo. Lo aprendido se guarda en `%APPDATA%\AITOMIX\controllers`.
+La skin **Party** imita el aspecto del controlador (`tools/make_party_skin.py`).
 
 Datos del usuario: ajustes en el registro (`HKCU\Software\AtomixMP3Replica`), caché de BPM
 y descargas en `%APPDATA%\AITOMIX`. Ni las actualizaciones ni la desinstalación los borran.

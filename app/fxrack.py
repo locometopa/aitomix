@@ -3,7 +3,7 @@
 Every element shares one look (theme colours from the skin, deck colour as accent):
   - FxUnit: effect selector (menu grouped by category) / power pad / 1-3 knobs
   - FxRack: deck header + its effect units
-  - StemPadWidget: VOZ BAT / BAJ RES per deck
+  - the "Stems" effect: VOZ BAT / BAJ RES of that deck, in any slot
 Effects come from effects.EFFECTS, so a new effect appears here without UI code.
 """
 import math
@@ -56,6 +56,10 @@ class FxTheme:
         self.card = QColor(8, 8, 18, 165)
         self.inset = QColor(0, 0, 0, 120)
         self.font = "Segoe UI"
+        # stems effect: labels in the app language, status texts, AI model download progress
+        self.stem_labels = {k: lbl for k, lbl, _ in STEM_PAD}
+        self.status_text = {"eq": "EQ", "ai": "IA"}
+        self.model_progress = lambda: -1.0
 
     def from_spec(self, spec):
         self.text = _css_color(spec.text_color, "#F0F0FF")
@@ -137,6 +141,8 @@ class FxUnit(QWidget):
         self.active = False
         self._hover = None
         self._drag = None          # (param index, start y, start value)
+        self._solo_restore = None  # stems: parts to bring back when the right button is let go
+        self._stem_state = None
         self.setMouseTracking(True)
         self.setMinimumSize(92, 150)
 
@@ -146,6 +152,10 @@ class FxUnit(QWidget):
 
     def _lang(self):
         return getattr(self.lang, "lang_name", "Español")
+
+    @property
+    def is_stems(self) -> bool:
+        return self.edef.ui == "stems"
 
     # ---------- geometry ----------
     def sel_rect(self) -> QRect:
@@ -172,10 +182,26 @@ class FxUnit(QWidget):
             out.append((QPointF(cx, cy), radius, QRect(int(area.x() + cell * i), area.y(), int(cell), area.height())))
         return out
 
+    def status_rect(self) -> QRect:
+        return QRect(8, self.sel_rect().bottom() + 4, self.width() - 16, 16)
+
+    def stem_rects(self) -> dict[str, QRect]:
+        """Stems effect: 2 x 2 buttons VOZ BAT / BAJ RES under the status line."""
+        top = self.status_rect().bottom() + 4
+        area = QRect(6, top, self.width() - 12, self.height() - top - 6)
+        bw, bh = (area.width() - 6) // 2, (area.height() - 6) // 2
+        return {key: QRect(area.x() + (j % 2) * (bw + 6), area.y() + (j // 2) * (bh + 6), bw, bh)
+                for j, (key, _, _) in enumerate(STEM_PAD)}
+
     def _hit(self, pos) -> tuple | None:
         x, y = int(pos.x()), int(pos.y())
         if self.sel_rect().contains(x, y):
             return ("sel", None)
+        if self.is_stems:
+            for key, r in self.stem_rects().items():
+                if r.contains(x, y):
+                    return ("stem", key)
+            return None
         if self.pad_rect().contains(x, y):
             return ("pad", None)
         for i, (_, _, rect) in enumerate(self.knob_geoms()):
@@ -185,7 +211,13 @@ class FxUnit(QWidget):
 
     # ---------- state ----------
     def is_on(self) -> bool:
+        if self.is_stems:
+            return not all(self.deck.stem_on.values())     # "on" = some part muted
         return bool(getattr(self.deck, f"fx_{self.effect}", False))
+
+    def _stems_all_on(self):
+        for k in self.deck.stem_on:
+            self.deck.set_stem(k, True)
 
     def value(self, i: int) -> float:
         return float(getattr(self.deck, self.edef.params[i].attr))
@@ -201,7 +233,10 @@ class FxUnit(QWidget):
     def set_effect(self, effect: str):
         if effect == self.effect or effect not in EFFECTS:
             return
-        if self.is_on():
+        if self.is_stems:
+            self._solo_restore = None
+            self._stems_all_on()            # taking the stems out of the slot = whole song again
+        elif self.is_on():
             self.deck.set_effect(self.effect, False)
         self.effect = effect
         self._bind()
@@ -209,10 +244,39 @@ class FxUnit(QWidget):
         self.changed.emit()
 
     def _toggle(self):
-        self.deck.set_effect(self.effect, not self.is_on())
+        if self.is_stems:                   # shortcut 'Efecto n': instrumental <-> whole song
+            if self.is_on():
+                self._stems_all_on()
+            else:
+                self.deck.set_stem("vocals", False)
+        else:
+            self.deck.set_effect(self.effect, not self.is_on())
         self.tick()
 
+    def _stem_status(self):
+        d, th = self.deck, self.theme
+        if d.samples is None:
+            return "", th.dim
+        if d.stem_progress >= 0:
+            return f"IA {int(d.stem_progress * 100)}%", QColor("#FFD400")
+        mp = th.model_progress()
+        if mp >= 0 and d.stem_source != "ai":
+            return f"IA ↓{int(mp * 100)}%", QColor("#FFD400")
+        if d.stem_source:
+            return (th.status_text.get(d.stem_source, ""),
+                    QColor("#38D39F") if d.stem_source == "ai" else QColor(th.dim))
+        return "…", QColor(th.dim)
+
     def tick(self):
+        if self.is_stems:
+            d = self.deck
+            state = (d.stems is not None, d.stem_source, round(d.stem_progress, 2), tuple(d.stem_on.values()),
+                     round(self.theme.model_progress(), 2))
+            if state != self._stem_state:
+                self._stem_state = state
+                self.active = self.is_on()
+                self.update()
+            return
         on = self.is_on()
         if on or on != self.active:   # animate while on
             self.active = on
@@ -262,9 +326,23 @@ class FxUnit(QWidget):
             self.set_effect(act.data())
 
     def mousePressEvent(self, e):
+        hit = self._hit(e.position())
+        if hit and hit[0] == "stem":
+            d = self.deck
+            if e.button() == Qt.MouseButton.RightButton:
+                # solo while the right button is held; letting go brings the parts back
+                if self._solo_restore is None:
+                    self._solo_restore = dict(d.stem_on)
+                for k in d.stem_on:
+                    d.set_stem(k, k == hit[1])
+            elif e.button() == Qt.MouseButton.LeftButton:
+                d.toggle_stem(hit[1])
+                if self._solo_restore is not None:   # a left click during a solo sticks
+                    self._solo_restore = None
+            self.tick()
+            return
         if e.button() != Qt.MouseButton.LeftButton:
             return
-        hit = self._hit(e.position())
         if not hit:
             return
         if hit[0] == "sel":
@@ -292,6 +370,8 @@ class FxUnit(QWidget):
                 self.setToolTip(tr(UI_TEXT["pad_tip"], self._lang()))
             elif hit and hit[0] == "sel":
                 self.setToolTip(tr(UI_TEXT["choose"], self._lang()))
+            elif hit and hit[0] == "stem":
+                self.setToolTip(tr(self.edef.help, self._lang()))
             else:
                 self._bind()
             self.update()
@@ -304,6 +384,11 @@ class FxUnit(QWidget):
 
     def mouseReleaseEvent(self, e):
         self._drag = None
+        if e.button() == Qt.MouseButton.RightButton and self._solo_restore is not None:
+            for k, on in self._solo_restore.items():
+                self.deck.set_stem(k, on)
+            self._solo_restore = None
+            self.tick()
 
     def leaveEvent(self, e):
         self._hover = None
@@ -311,6 +396,9 @@ class FxUnit(QWidget):
 
     def mouseDoubleClickEvent(self, e):
         hit = self._hit(e.position())
+        if hit and hit[0] == "stem":
+            self.mousePressEvent(e)          # a fast second click is just another click
+            return
         if hit and hit[0] == "knob":
             self.set_value(hit[1], self.edef.params[hit[1]].default)
         elif hit and hit[0] == "pad":
@@ -349,6 +437,10 @@ class FxUnit(QWidget):
         p.setBrush(th.over if hov else th.dim)
         p.setPen(Qt.PenStyle.NoPen)
         p.drawPolygon(QPolygonF([QPointF(cx - 3.5, cy - 2), QPointF(cx + 3.5, cy - 2), QPointF(cx, cy + 2.5)]))
+        if self.is_stems:
+            self._paint_stems(p, th)
+            p.end()
+            return
 
         # power pad
         pr = QRectF(self.pad_rect())
@@ -396,6 +488,33 @@ class FxUnit(QWidget):
         p.end()
 
 
+    def _paint_stems(self, p: QPainter, th: FxTheme):
+        st, stc = self._stem_status()
+        p.setFont(_font(th, 9, True))
+        p.setPen(stc)
+        p.drawText(self.status_rect(), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, st)
+        d = self.deck
+        ready = d.stems is not None
+        p.setFont(_font(th, 11, True))
+        for key, rect in self.stem_rects().items():
+            colour = QColor(next(c for k, _, c in STEM_PAD if k == key))
+            rf = QRectF(rect).adjusted(0.5, 0.5, -0.5, -0.5)
+            hov = self._hover == ("stem", key)
+            if d.stem_on[key]:
+                bg = QColor(colour)
+                bg.setAlpha(235 if ready else 90)
+                p.setBrush(bg)
+                p.setPen(QPen(th.over, 1) if hov else Qt.PenStyle.NoPen)
+                p.drawRoundedRect(rf, 6, 6)
+                p.setPen(QColor(10, 10, 14))
+            else:
+                p.setBrush(th.inset)
+                p.setPen(QPen(th.over if hov else colour, 1))
+                p.drawRoundedRect(rf, 6, 6)
+                p.setPen(QColor(colour.red(), colour.green(), colour.blue(), 210))
+            p.drawText(rect, Qt.AlignmentFlag.AlignCenter, th.stem_labels.get(key, key[:3].upper()))
+
+
 class FxRack(QWidget):
     """Deck header + its effect units side by side."""
 
@@ -420,158 +539,4 @@ class FxRack(QWidget):
         paint_header(p, self.theme, QRect(0, 0, self.width(), self.HEADER_H), "A" if self.chan == 1 else "B",
                      tr(UI_TEXT["effects"], getattr(self.lang, "lang_name", "Español")),
                      QColor(DECK_COLORS[self.chan]))
-        p.end()
-
-
-class StemPadWidget(QWidget):
-    """Stem mutes for both decks: per deck a header (A/B + EQ / IA / % status) and a 2 x 2
-    grid VOZ BAT / BAJ RES. Click toggles a part, right-click solos it, double-click on
-    the A/B header turns all parts back on."""
-
-    PAD_W = 88
-    HEADER_H = 18
-
-    def __init__(self, engine, theme: FxTheme | None = None, parent=None):
-        super().__init__(parent)
-        self.engine = engine
-        self.theme = theme or FxTheme()
-        self.labels = {k: lbl for k, lbl, _ in STEM_PAD}
-        self.status_text = {"eq": "EQ", "ai": "IA"}
-        self.model_progress = lambda: -1.0    # AI model download (set by the main window)
-        self._state = None
-        self._hover = None
-        self.setFixedWidth(self.PAD_W)
-        self.setMouseTracking(True)
-
-    def set_labels(self, labels: dict, tooltip: str = ""):
-        self.labels.update(labels)
-        if tooltip:
-            self.setToolTip(tooltip)
-        self.update()
-
-    # ---------- geometry ----------
-    def card_rect(self) -> QRect:
-        return QRect(0, self.HEADER_H + 2, self.width(), self.height() - self.HEADER_H - 2)
-
-    def deck_rects(self) -> dict[int, tuple]:
-        """chan -> (header rect, {stem key: button rect})."""
-        card = self.card_rect()
-        m = 6
-        inner_w = card.width() - 2 * m
-        block_h = (card.height() - 2 * m) // 2
-        out = {}
-        for i, chan in enumerate((1, 2)):
-            y = card.y() + m + i * block_h
-            head = QRect(card.x() + m, y, inner_w, 16)
-            bw = (inner_w - 4) // 2
-            bh = max(14, min(30, (block_h - 20 - 8) // 2))
-            btns = {}
-            for j, (key, _, _) in enumerate(STEM_PAD):
-                btns[key] = QRect(card.x() + m + (j % 2) * (bw + 4), y + 20 + (j // 2) * (bh + 4), bw, bh)
-            out[chan] = (head, btns)
-        return out
-
-    def hit(self, x: int, y: int):
-        for chan, (head, btns) in self.deck_rects().items():
-            if head.contains(x, y):
-                return chan, None
-            for key, rect in btns.items():
-                if rect.contains(x, y):
-                    return chan, key
-        return None
-
-    # ---------- interaction ----------
-    def mousePressEvent(self, event):
-        h = self.hit(int(event.position().x()), int(event.position().y()))
-        if not h or h[1] is None:
-            return
-        chan, key = h
-        d = self.engine.decks[chan]
-        if event.button() == Qt.MouseButton.RightButton:
-            # solo this part; right-click again on the soloed part = all parts back (reset)
-            solo = d.stem_on[key] and not any(on for k, on in d.stem_on.items() if k != key)
-            for k in d.stem_on:
-                d.set_stem(k, solo or k == key)
-        elif event.button() == Qt.MouseButton.LeftButton:
-            d.toggle_stem(key)
-        self.tick()
-
-    def mouseDoubleClickEvent(self, event):
-        h = self.hit(int(event.position().x()), int(event.position().y()))
-        if h and h[1] is None:
-            d = self.engine.decks[h[0]]
-            for k in d.stem_on:
-                d.set_stem(k, True)
-            self.tick()
-        elif h:
-            self.mousePressEvent(event)
-
-    def mouseMoveEvent(self, event):
-        h = self.hit(int(event.position().x()), int(event.position().y()))
-        if h != self._hover:
-            self._hover = h
-            self.setCursor(Qt.CursorShape.PointingHandCursor if h else Qt.CursorShape.ArrowCursor)
-            self.update()
-
-    def leaveEvent(self, e):
-        self._hover = None
-        self.update()
-
-    def tick(self):
-        state = tuple((d.stems is not None, d.stem_source, round(d.stem_progress, 2), tuple(d.stem_on.values()))
-                      for d in (self.engine.decks[1], self.engine.decks[2])) + (round(self.model_progress(), 2),)
-        if state != self._state:
-            self._state = state
-            self.update()
-
-    def _status(self, d):
-        if d.samples is None:
-            return None
-        if d.stem_progress >= 0:
-            return f"IA {int(d.stem_progress * 100)}%", QColor("#FFD400")
-        mp = self.model_progress()
-        if mp >= 0 and d.stem_source != "ai":
-            return f"IA ↓{int(mp * 100)}%", QColor("#FFD400")
-        if d.stem_source:
-            return (self.status_text.get(d.stem_source, ""),
-                    QColor("#38D39F") if d.stem_source == "ai" else QColor(self.theme.dim))
-        return "…", QColor(self.theme.dim)
-
-    # ---------- painting ----------
-    def paintEvent(self, event):
-        th = self.theme
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        paint_header(p, th, QRect(0, 0, self.width(), self.HEADER_H), "", "STEMS", th.dim)
-        paint_card(p, th, QRectF(self.card_rect()))
-        for chan, (head, btns) in self.deck_rects().items():
-            d = self.engine.decks[chan]
-            col = QColor(DECK_COLORS[chan])
-            p.setFont(_font(th, 12, True))
-            p.setPen(col)
-            p.drawText(head, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, "A" if chan == 1 else "B")
-            st = self._status(d)
-            if st:
-                p.setFont(_font(th, 9, True))
-                p.setPen(st[1])
-                p.drawText(head, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, st[0])
-            p.setFont(_font(th, 10, True))
-            ready = d.stems is not None
-            for key, rect in btns.items():
-                colour = QColor(next(c for k, _, c in STEM_PAD if k == key))
-                rf = QRectF(rect).adjusted(0.5, 0.5, -0.5, -0.5)
-                hov = self._hover == (chan, key)
-                if d.stem_on[key]:
-                    bg = QColor(colour)
-                    bg.setAlpha(235 if ready else 90)
-                    p.setBrush(bg)
-                    p.setPen(QPen(th.over, 1) if hov else Qt.PenStyle.NoPen)
-                    p.drawRoundedRect(rf, 5, 5)
-                    p.setPen(QColor(10, 10, 14))
-                else:
-                    p.setBrush(th.inset)
-                    p.setPen(QPen(th.over if hov else colour, 1))
-                    p.drawRoundedRect(rf, 5, 5)
-                    p.setPen(QColor(colour.red(), colour.green(), colour.blue(), 210))
-                p.drawText(rect, Qt.AlignmentFlag.AlignCenter, self.labels.get(key, key[:3].upper()))
         p.end()

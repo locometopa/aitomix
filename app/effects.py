@@ -36,6 +36,7 @@ class EffectDef:
     category: str                     # key of CATEGORIES
     params: tuple = field(default_factory=tuple)
     help: dict = field(default_factory=dict)
+    ui: str = "standard"              # "standard" (pad + knobs) or "stems" (4 part buttons)
 
 
 CATEGORIES = {
@@ -43,6 +44,7 @@ CATEGORIES = {
     "mod": _t("Modulación", "Modulation", "Modulation", "Modulation"),
     "time": _t("Eco y loops", "Echo & loops", "Écho et boucles", "Echo & Loops"),
     "speed": _t("Velocidad", "Speed", "Vitesse", "Tempo"),
+    "stems": _t("Stems", "Stems", "Stems", "Stems"),
 }
 
 
@@ -87,6 +89,11 @@ EFFECT_LIST = [
         ParamDef("fx_brake_rate", _t("Frenada", "Rate", "Freinage", "Bremse"), 0.5),
     ), _t("Para el plato como un vinilo", "Stops the deck like a turntable", "Arrête la platine comme un vinyle",
           "Stoppt wie ein Plattenspieler")),
+    EffectDef("stems", "Stems", "stems", (), _t(
+        "Partes de la canción: clic quita/pone · clic derecho mantenido: solo esa parte",
+        "Song parts: click mutes/unmutes · hold right-click: that part only",
+        "Parties du morceau : clic coupe/remet · clic droit maintenu : solo",
+        "Songteile: Klick stumm/an · Rechtsklick halten: nur dieser Teil"), ui="stems"),
 ]
 EFFECTS: dict[str, EffectDef] = {e.key: e for e in EFFECT_LIST}
-DEFAULT_SLOTS = ("brake", "flanger", "overloop")   # the original's default slots
+DEFAULT_SLOTS = ("brake", "flanger", "stems")
