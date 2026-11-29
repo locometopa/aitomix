@@ -11,7 +11,9 @@ app/            código
   panels.py       panel inferior (ficheros, búsqueda, samples, efectos, grabación, opciones)
   audio_engine.py motor de audio (decodificación, BPM, EQ, efectos, Master Tempo, salidas)
   shortcuts.py    atajos de teclado y sus diálogos
-  waveview.py     ondas para mezclar (2 carriles, 3 bandas, rejilla de beats, fase, botones de stems)
+  waveview.py     ondas para mezclar (A y B superpuestas, rejilla de beats, fase)
+  effects.py      catálogo de efectos (nombre, categoría, parámetros) para el panel Efectos
+  fxrack.py       panel Efectos: rack por plato (selector, ON, potenciómetros) + columna de stems
   stems.py        stems: rápidos por EQ al cargar, luego IA (Demucs) en segundo plano + caché
   stems_demucs.py separación con Demucs (htdemucs) en ONNX Runtime (GPU DirectML o CPU)
   updater.py      actualizaciones desde GitHub Releases
@@ -38,8 +40,14 @@ py -3.12 -m venv .venv-export
 .venv-export\Scripts\python tools\export_demucs_onnx.py
 ```
 
-## Ondas y stems
+## Ondas, efectos y stems
 
+- **Efectos** (pestaña Efectos): un rack por plato (A a la izquierda, B a la derecha) con 3
+  huecos iguales. En cada uno: el nombre del efecto (clic = menú por categorías), el botón
+  ON/OFF y sus potenciómetros con el valor real (Hz, beats, %): arrastrar arriba/abajo (Mayús
+  = fino), rueda del ratón, doble clic = valor inicial. Para añadir un efecto nuevo: su DSP en
+  `audio_engine.Deck` (atributo `fx_<nombre>` y parámetros 0..1) y una entrada en
+  `app/effects.py`; el panel lo muestra solo.
 - **Ondas** (Opciones → *Ondas: Modernas/Clásicas*): una sola fila con los dos platos
   superpuestos a la misma escala de tiempo real: A en azul, B en naranja, y donde coinciden
   (bombos a la vez) se ve blanco. La rejilla de beats de A va en la mitad de arriba y la de B

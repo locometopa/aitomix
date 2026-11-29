@@ -5,14 +5,16 @@ sys.path.insert(0, os.path.join(os.getcwd(), 'app')); os.environ["QT_QPA_PLATFOR
 import numpy as np
 from PySide6.QtWidgets import QApplication, QToolTip
 from PySide6.QtCore import Qt, QPoint, QPointF, QEvent, QSettings
-from PySide6.QtGui import QMouseEvent, QHelpEvent
+from PySide6.QtGui import QColor, QMouseEvent, QHelpEvent
 app = QApplication(sys.argv)
 import main
 main.SETTINGS_ORG = "AtomixMP3ReplicaTest"
 main.INSTANCE_SERVER = "AITOMIX-test-instance"  # don't talk to a real AITOMIX that may be open
 QSettings(main.SETTINGS_ORG, main.SETTINGS_APP).clear()
 from audio_engine import Deck, SAMPLE_RATE as SR, _Ring
-from panels import EffectColumnWidget
+from fxrack import FxUnit
+from effects import EFFECTS, EFFECT_LIST
+from audio_engine import Deck
 ok = lambda c, m: print(("PASS " if c else "FAIL ") + m, flush=True)
 
 # ---------- effects DSP ----------
@@ -80,11 +82,56 @@ P = w.panels; E = w.engine
 E.mix_block_orig = E.mix_block; E.mix_block = lambda n: E.mix_block_orig(n) * 0.0
 # effect slots
 col = P.fx_cols[0]; col.set_effect("echo")
-ok(col.effect == "echo" and col.name_lbl.text() == "Echo" and col.sliders[1].isVisibleTo(col), "Slot swapped to Echo with 2 sliders")
-col._toggle(); col.tick(); ok(E.decks[1].fx_echo and col.active, "Gear toggles Echo on deck 1")
-col.sliders[0].valueChanged.emit(0.1); ok(abs(E.decks[1].fx_echo_feedback - 0.1) < 1e-9, "Slider drives echo feedback")
+ok(isinstance(col, FxUnit) and col.effect == "echo" and len(col.knob_geoms()) == 2, "Slot swapped to Echo with 2 knobs")
+col._toggle(); col.tick(); ok(E.decks[1].fx_echo and col.active, "Pad toggles Echo on deck 1")
+col.set_value(0, 0.1); ok(abs(E.decks[1].fx_echo_feedback - 0.1) < 1e-9, "Knob drives echo feedback")
 col.set_effect("brake"); ok(not E.decks[1].fx_echo, "Swapping slot switches the old effect off")
-ok(not col.sliders[1].isVisibleTo(col), "Brake shows a single slider")
+ok(len(col.knob_geoms()) == 1, "Brake shows a single knob")
+# effects registry: every effect and parameter exists on the deck, defaults match the engine
+dk = Deck(1)
+ok(all(hasattr(dk, "fx_" + e.key) and all(abs(getattr(dk, prm.attr) - prm.default) < 1e-9 for prm in e.params)
+       for e in EFFECT_LIST), "effects registry matches the deck (attributes + defaults)")
+ok(all(1 <= len(e.params) <= 3 and all(isinstance(prm.fmt(v), str) for prm in e.params for v in (0, 0.5, 1))
+       for e in EFFECT_LIST), "every effect has 1-3 knobs with readable values")
+# mouse on a unit: pad click, knob drag / double-click / wheel
+from PySide6.QtGui import QMouseEvent as _ME, QWheelEvent as _WE
+from PySide6.QtCore import QPointF as _PF, QEvent as _EV, QPoint as _P
+def mouse(wdg, kind, pt, mods=Qt.KeyboardModifier.NoModifier):
+    btn = Qt.MouseButton.LeftButton if kind != _EV.Type.MouseMove else Qt.MouseButton.NoButton
+    app.sendEvent(wdg, _ME(kind, pt, wdg.mapToGlobal(pt), btn, Qt.MouseButton.LeftButton, mods))
+u = P.fx_cols[4]                       # deck B, slot 2 (Flanger)
+P.setCurrentIndex(3); app.processEvents()
+mouse(u, _EV.Type.MouseButtonPress, _PF(u.pad_rect().center()))
+ok(E.decks[2].fx_flanger, "click on the pad switches Flanger on (deck B)")
+u._toggle()
+c, r_, _ = u.knob_geoms()[0]
+v0 = u.value(0)
+mouse(u, _EV.Type.MouseButtonPress, c); mouse(u, _EV.Type.MouseMove, _PF(c.x(), c.y() - 30))
+mouse(u, _EV.Type.MouseButtonRelease, _PF(c.x(), c.y() - 30))
+ok(abs(u.value(0) - min(1.0, v0 + 0.2)) < 0.02, f"dragging a knob up raises it ({v0:.2f} -> {u.value(0):.2f})")
+mouse(u, _EV.Type.MouseButtonDblClick, c)
+ok(abs(u.value(0) - EFFECTS["flanger"].params[0].default) < 1e-9, "double-click resets the knob")
+we = _WE(c, u.mapToGlobal(c), _P(0, 0), _P(0, -120), Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier,
+         Qt.ScrollPhase.NoScrollPhase, False)
+app.sendEvent(u, we)
+ok(u.value(0) < EFFECTS["flanger"].params[0].default, "mouse wheel turns the knob")
+# selector menu: grouped by category, effects used by the deck's other slots disabled
+m = u.build_menu()
+acts = [a for a in m.actions() if a.data()]
+ok(sorted(a.data() for a in acts) == sorted(EFFECTS) and any(a.isSeparator() for a in m.actions()),
+   "menu lists every effect, grouped by category")
+used = {x.effect for x in P.fx_racks[1].units if x is not u}
+ok(all(a.isEnabled() == (a.data() not in used) for a in acts), "effects used in the other slots are disabled")
+m.popup(u.mapToGlobal(u.sel_rect().bottomLeft())); app.processEvents()
+img = m.grab().toImage()
+ok(img.pixelColor(img.width() // 2, img.height() - 4).alpha() == 255, "menu has an opaque background (readable)")
+m.close()
+w.execute_action("effect2", "right"); ok(E.decks[2].fx_flanger, "shortcut 'Efecto 2' toggles the unit"); w.execute_action("effect2", "right")
+# skin colours reach the rack
+w.load_skin(os.path.abspath("assets/Skins/Moderna.xml")); app.processEvents()
+ok(P.fx_theme.border.name().lower() == QColor(P.spec.border_color).name().lower(), "rack takes the skin's colours")
+w.load_skin(os.path.abspath("assets/Skins/Default.xml")); app.processEvents()
+u.grab()
 # language
 names = lambda: [P._opt_rows[k].lbl_name.text() for k in ("master_tempo", "security", "auto_sync")]
 es = names()

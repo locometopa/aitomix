@@ -219,15 +219,31 @@ class FxUnit(QWidget):
             self.update()
 
     # ---------- interaction ----------
-    def _choose_effect(self):
+    def build_menu(self) -> QMenu:
         lang = self._lang()
         used = {s.effect for s in self.siblings if s is not self}
         menu = QMenu(self)
+        # own style: the browser panel's "background: transparent" would otherwise make it unreadable
+        th = self.theme
+        menu.setStyleSheet(
+            f"QMenu {{ background: #15151F; color: {th.text.name()}; border: 1px solid {th.border.name()};"
+            f" padding: 4px; font-family: '{th.font}'; font-size: 12px; }}"
+            f"QMenu::item {{ padding: 4px 18px 4px 22px; border-radius: 3px; background: transparent; }}"
+            f"QMenu::item:selected {{ background: {self.accent.name()}; color: #0C0C12; }}"
+            f"QMenu::item:disabled {{ color: #6A6A78; }}"
+            f"QMenu::separator {{ height: 1px; background: {th.border.name()}; margin: 4px 6px; }}"
+            f"QMenu::indicator {{ width: 8px; height: 8px; left: 8px; }}"
+            f"QMenu::indicator:checked {{ background: {self.accent.name()}; border-radius: 4px; }}")
+        head_font = _font(th, 10, True)
         for cat, names in CATEGORIES.items():
             items = [e for e in EFFECTS.values() if e.category == cat]
             if not items:
                 continue
-            menu.addSection(tr(names, lang))
+            if menu.actions():
+                menu.addSeparator()
+            head = menu.addAction(tr(names, lang).upper())
+            head.setEnabled(False)
+            head.setFont(head_font)
             for e in items:
                 a = menu.addAction(e.name if e.key not in used else f"{e.name}  ({tr(UI_TEXT['used'], lang)})")
                 a.setCheckable(True)
@@ -237,6 +253,10 @@ class FxUnit(QWidget):
                 if e.help:
                     a.setToolTip(tr(e.help, lang))
         menu.setToolTipsVisible(True)
+        return menu
+
+    def _choose_effect(self):
+        menu = self.build_menu()
         act = menu.exec(self.mapToGlobal(self.sel_rect().bottomLeft()))
         if act is not None:
             self.set_effect(act.data())

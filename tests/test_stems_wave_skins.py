@@ -203,7 +203,7 @@ wv.sec_window = 8.0
 # stems pad in the Effects panel
 pad = win.panels.stem_pad
 win.panels.setCurrentIndex(3); app.processEvents()
-ok(pad.isVisible() and pad.height() > 120 and all(c.width() >= 99 for c in win.panels.fx_cols),
+ok(pad.isVisible() and pad.height() > 120 and all(c.width() >= 92 for c in win.panels.fx_cols),
    f"stems pad in the Effects panel ({pad.width()}x{pad.height()}), effect columns not squeezed")
 def pad_click(chan, key, button=Qt.MouseButton.LeftButton, double=False):
     rect = pad.deck_rects()[chan][0] if key is None else pad.deck_rects()[chan][1][key]
