@@ -621,10 +621,11 @@ _EXTRA_STRINGS = {
                    "Français": "AutoMix avec stems", "German": "AutoMix mit Stems"},
     "OptEqMode": {"Español": "Modo EQ", "English": "EQ mode", "Français": "Mode EQ", "German": "EQ-Modus"},
     "EqModeNormal": {"Español": "Frecuencias", "English": "Frequencies", "Français": "Fréquences", "German": "Frequenzen"},
-    "EqModeStems": {"Español": "Stems (graves=bat.+bajo, medios=melodía, agudos=voz)",
-                    "English": "Stems (low=drums+bass, mid=melody, high=vocals)",
-                    "Français": "Stems (graves=batt.+basse, médiums=mélodie, aigus=voix)",
-                    "German": "Stems (Bass=Drums+Bass, Mitten=Melodie, Höhen=Gesang)"},
+    "EqModeStems": {"Español": "Stems", "English": "Stems", "Français": "Stems", "German": "Stems"},
+    "EqModeTip": {"Español": "Stems: graves = batería + bajo, medios = melodía, agudos = voz",
+                  "English": "Stems: low = drums + bass, mid = melody, high = vocals",
+                  "Français": "Stems : graves = batterie + basse, médiums = mélodie, aigus = voix",
+                  "German": "Stems: Bass = Drums + Bass, Mitten = Melodie, Höhen = Gesang"},
     "OptWaveSize": {"Español": "Tamaño de la onda", "English": "Waveform size", "Français": "Taille de l'onde",
                     "German": "Wellenform-Größe"},
     "OptWaveShape": {"Español": "Forma de la onda", "English": "Waveform shape", "Français": "Forme de l'onde",
@@ -2907,6 +2908,8 @@ class AtomixBrowserPanels(QStackedWidget):
             vkey, vdef = val_fn()
             row.setValue(self.lang.get("Options", vkey, vdef or f": {vkey}") if vkey else vdef)
         row.setToolTip(self.lang.tooltip("Options", tt_key, "") if tt_key else "")
+        if key == "eq_mode":
+            row.setToolTip(extra_string(self.lang, "EqModeTip"))
         if key == "ai_stems" and self.opt_ai_stems != "off":
             dev = self.ai_device()
             row.setToolTip(extra_string(self.lang, "AiDeviceTip") % dev if dev

@@ -939,7 +939,7 @@ class AtomixMP3Window(QWidget):
         }
         if d:
             dur = d.duration_sec()
-            pos = d.position_sec()
+            pos = max(0.0, d.position_sec())        # before the start (pre-roll) shows 00:00
             eff_bpm = d.effective_bpm(self.engine.pitch_range)
             pitch_pct = (d.pitch - 0.5) * 2.0 * self.engine.pitch_range * 100.0
             rep.update({
@@ -1063,8 +1063,11 @@ class AtomixMP3Window(QWidget):
             d = self.engine.decks[chan]
             if d.samples is not None:
                 spp = self.wave_view.sec_per_px(self.skin.rhythm, d)
+                # the start of the song can be dragged right past the centre line, up to the
+                # right edge of the waveform: the deck then plays silence until the song starts
+                preroll = spp * self.wave_view.row(self.skin.rhythm).width() / 2.0 * SAMPLE_RATE
                 with d.lock:
-                    d.pos = float(np.clip(pos0 + (x0 - pt.x()) * spp * SAMPLE_RATE, 0.0, len(d.samples) - 1))
+                    d.pos = float(np.clip(pos0 + (x0 - pt.x()) * spp * SAMPLE_RATE, -preroll, len(d.samples) - 1))
                 self.update()
             return
         if self._drag_rhythm:

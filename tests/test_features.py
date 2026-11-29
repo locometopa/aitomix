@@ -55,6 +55,34 @@ ok(np.allclose(render(4), np.concatenate([d2_.render(512, 0.08, True, False) for
    "…and ends (dry sound again)")
 d.playing = False
 
+# ---------- brake length, filter resonance, pre-roll ----------
+from audio_engine import brake_seconds
+for v_ in (0.0, 1.0):
+    d.playing = True; d.pos = SR * 20; d.fx_brake_speed = 1.0; d.fx_brake_rate = v_; d.set_effect("brake", True)
+    n_ = 0
+    while d.fx_brake_speed > 0 and n_ < 3000:
+        d.render(512, 0.08, True, False); n_ += 1
+    d.set_effect("brake", False); d.fx_brake_speed = 1.0
+    ok(abs(n_ * 512 / SR - brake_seconds(v_)) < 0.05, f"Brake knob {v_}: stops in {n_ * 512 / SR:.1f} s")
+ok(EFFECTS["brake"].params[0].fmt(1.0) == "6.0 s", "Brake knob reads as a duration (up to 6 s)")
+from scipy.signal import freqz
+d.fx_filter_cutoff = 0.25; d.set_effect("filter", True)
+def peak_rel(r_):
+    d.fx_filter_reso = r_; d._filter_key = None; d._fx_filter(np.zeros((8, 2), np.float32))
+    (b1, a1), (b2, a2), _c = d._filter_coeffs
+    _, h1 = freqz(b1, a1, 4096, fs=SR); _, h2 = freqz(b2, a2, 4096, fs=SR)
+    h = np.abs(h1 * h2)
+    return 20 * np.log10(h.max() / h[1])
+ok(peak_rel(1.0) > 18 and peak_rel(0.0) < 1, f"Filter resonance: +{peak_rel(1.0):.0f} dB peak at the cutoff (24 dB/oct)")
+d.set_effect("filter", False)
+d.playing = True; d.pos = -SR * 0.5
+pre = np.concatenate([d.render(512, 0.08, True, False) for _ in range(60)])
+first = int(np.argmax(np.abs(pre[:, 0]) > 1e-4))
+lead = int(np.argmax(np.abs(d.samples[:, 0]) * d.level > 1e-4)) / SR      # the song's own quiet start
+ok(0.49 <= first / SR <= 0.5 + lead + 0.02,
+   f"before the start the deck plays silence, then the song ({first / SR:.2f} s; song's own lead-in {lead:.2f} s)")
+d.playing = False
+
 # ---------- key ----------
 ok(d.key == "8A" and d.key_name == "Am", f"key detected on load: {d.key} ({d.key_name})")
 ok(keydetect.compatible("8A", "9A") == 1 and keydetect.compatible("8A", "8B") == 1 and keydetect.compatible("8A", "2B") == 0,

@@ -427,6 +427,14 @@ def _biquad_pass(kind: str, fc: float, q: float, fs: float = SAMPLE_RATE):
     return np.array([b0 / a0, b1 / a0, b2 / a0]), np.array([1.0, a1 / a0, a2 / a0])
 
 
+def brake_seconds(v: float) -> float:
+    """Brake knob (0..1) -> time to stop: 0.2 s .. 6 s (logarithmic)."""
+    return 0.2 * 30.0 ** float(min(max(v, 0.0), 1.0))
+
+
+PREROLL_SEC = 30.0   # the song can be dragged up to this far "before its start" (deck plays silence)
+
+
 class Deck:
     """Single DJ Deck matching AtomixMP3 v2.3 features."""
 
@@ -522,6 +530,7 @@ class Deck:
         self._filter_coeffs: tuple | None = None
         self._filter_key: tuple | None = None
         self._zi_filter = np.zeros((2, 2), dtype=np.float32)
+        self._zi_filter2 = np.zeros((2, 2), dtype=np.float32)
 
         # Scratch mode: False = 'Activo' (adds to playing speed), True = 'Sostener' (hold)
         self.scratch_hold = True
@@ -764,6 +773,7 @@ class Deck:
                 self._echo_tail = int(SAMPLE_RATE * 4)
             if name == "filter" and on:
                 self._zi_filter[:] = 0.0
+                self._zi_filter2[:] = 0.0
 
     # ---------- Effect DSP (called with self.lock held) ----------
     def _fx_overloop(self, out: np.ndarray, frames: int, rate: float) -> np.ndarray:
@@ -816,7 +826,8 @@ class Deck:
     def _fx_filter(self, out: np.ndarray) -> np.ndarray:
         """DJ filter: knob left of centre sweeps a low-pass down, right sweeps a high-pass up."""
         c = float(self.fx_filter_cutoff)
-        q = 0.7 + 5.3 * float(self.fx_filter_reso)
+        r = float(self.fx_filter_reso)
+        q = 0.7 + 13.3 * r * r                     # resonance: a clear peak at the cutoff from mid-knob up
         key = (round(c, 3), round(q, 2))
         if key != self._filter_key:
             if c < 0.5:
@@ -825,11 +836,15 @@ class Deck:
             else:
                 fc = 20.0 * (8000.0 / 20.0) ** ((c - 0.5) / 0.5)        # 20 Hz -> 8 kHz
                 kind = "hp"
-            self._filter_coeffs = _biquad_pass(kind, fc, q)
+            # two stages = 24 dB/octave: a plain one, then the resonant one
+            self._filter_coeffs = (_biquad_pass(kind, fc, 0.7071), _biquad_pass(kind, fc, q),
+                                   1.0 / (1.0 + 0.09 * (q - 0.7)))
             self._filter_key = key
-        b, a = self._filter_coeffs
+        (b1, a1), (b2, a2), comp = self._filter_coeffs
         for ch in range(2):
-            out[:, ch], self._zi_filter[:, ch] = lfilter(b, a, out[:, ch], zi=self._zi_filter[:, ch])
+            y, self._zi_filter[:, ch] = lfilter(b1, a1, out[:, ch], zi=self._zi_filter[:, ch])
+            out[:, ch], self._zi_filter2[:, ch] = lfilter(b2, a2, y, zi=self._zi_filter2[:, ch])
+        out *= comp
         return out
 
     def _update_eq_coeffs(self):
@@ -912,7 +927,7 @@ class Deck:
             n_total = len(self.samples)
             normal_rate = self.speed_ratio(pitch_range)
             if self.fx_brake:
-                self.fx_brake_speed = max(0.0, self.fx_brake_speed - (0.015 + self.fx_brake_rate * 0.05))
+                self.fx_brake_speed = max(0.0, self.fx_brake_speed - frames / SAMPLE_RATE / brake_seconds(self.fx_brake_rate))
             else:
                 self.fx_brake_speed = min(1.0, self.fx_brake_speed + 0.08)
             normal_rate *= self.fx_brake_speed
@@ -926,6 +941,7 @@ class Deck:
             use_stretch = (
                 master_tempo and not self.scratching
                 and not self.fx_brake and self.fx_brake_speed >= 0.999
+                and self.pos >= 0.0                 # before the song's start: plain silence
             )
             if not use_stretch:
                 self._rb_active = False
@@ -945,16 +961,19 @@ class Deck:
                         idx = np.clip(idx, 0, n_total - 1)
                         self.pos = float(n_total - 1)
                         self.playing = False
-                    elif new_pos < 0:
-                        idx = np.clip(idx, 0, n_total - 1)
-                        self.pos = 0.0
+                    elif new_pos < -PREROLL_SEC * SAMPLE_RATE:
+                        self.pos = -PREROLL_SEC * SAMPLE_RATE
                     else:
                         self.pos = float(new_pos)
+                before = idx < 0.0                      # pre-roll: silence until the song starts
+                idx = np.clip(idx, 0, n_total - 1)
                 i0 = np.floor(idx).astype(np.int32)
                 i1 = np.minimum(i0 + 1, n_total - 1)
                 frac = (idx - i0)[:, None]
                 g = self._stem_gains(frames)
                 out = (self._mix(i0, g) * (1.0 - frac) + self._mix(i1, g) * frac).astype(np.float32)
+                if before.any():
+                    out[before] = 0.0
 
             # Over-Loop: a captured slice loops *over* the track, which keeps running underneath
             if self.fx_overloop and self._overloop_buf is not None and len(self._overloop_buf) > 0:

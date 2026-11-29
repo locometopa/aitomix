@@ -90,7 +90,8 @@ EFFECT_LIST = [
     ), _t("Repite un trozo a tempo encima de la canción", "Repeats a beat-sized slice over the track",
           "Répète un fragment au tempo", "Wiederholt ein Stück im Takt")),
     EffectDef("brake", "Brake", "speed", (
-        ParamDef("fx_brake_rate", _t("Frenada", "Rate", "Freinage", "Bremse"), 0.5),
+        ParamDef("fx_brake_rate", _t("Duración", "Length", "Durée", "Dauer"), 0.5,
+                 lambda v: f"{0.2 * 30.0 ** v:.1f} s"),
     ), _t("Para el plato como un vinilo", "Stops the deck like a turntable", "Arrête la platine comme un vinyle",
           "Stoppt wie ein Plattenspieler")),
     EffectDef("gate", "Gate", "mod", (

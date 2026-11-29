@@ -255,7 +255,9 @@ ok(abs(moved - 100 * wv.sec_per_px(r, d1)) < 0.01, f"dragging 100 px left moves 
 wmouse(QEvent.Type.MouseMove, -200000, y_a)
 ok(d1.pos == len(d1.samples) - 1, "dragging far enough reaches the very end of the song")
 wmouse(QEvent.Type.MouseMove, 200000, y_a)
-ok(d1.pos == 0.0, "and back to the very start")
+pre = wv.sec_per_px(r, d1) * wv.row(r).width() / 2.0
+ok(d1.pos < 0 and abs(d1.pos / SR + pre) < 0.01,
+   f"and past the start, up to the right edge: song starts {pre:.1f} s later (silence before)")
 wmouse(QEvent.Type.MouseButtonRelease, 200000, y_a)
 ok(not d1.scratching and d1.scratch_hold == hold0, "letting go: deck carries on as before")
 d1.pos = SR * 5.0
