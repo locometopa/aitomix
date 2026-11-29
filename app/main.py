@@ -143,6 +143,32 @@ class AtomixMP3Window(QWidget):
         # Embedded Browser Panels inside <browser> rect
         self.panels = AtomixBrowserPanels(self.engine, self.lang, assets_dir, self.skin.browser, self)
         self.panels.fx_theme.model_progress = lambda: self.stems.download_progress
+        self.panels.settings_ids = lambda: (SETTINGS_ORG, SETTINGS_APP)
+
+        def _before_backup():
+            if not self.selftest:
+                self.save_settings()
+            self._remember_tracks()
+            self.trackdb.save(force=True)
+            self.panels.bpm.save()
+        self.panels.before_backup = _before_backup
+
+        def _after_import():
+            import json as _json
+            from trackdb import TrackDB
+            self.trackdb = TrackDB()
+            try:
+                with open(self.panels.bpm.cache_path, encoding="utf-8") as f:
+                    data = _json.load(f)
+                with self.panels.bpm._lock:
+                    self.panels.bpm._cache = data
+            except (OSError, ValueError):
+                pass
+            self.panels._load_library()
+            self.panels._fill_lists()
+            for prof in getattr(self.midi, "profiles", []):
+                prof.load_overrides()
+        self.panels.after_import = _after_import
         self.panels.ai_device = lambda: self.stems.device
         # MIDI DJ controller (Numark Party Mix profile; other controls can be learnt)
         from midi import MidiController
@@ -459,7 +485,7 @@ class AtomixMP3Window(QWidget):
             if not self._confirm("QueryClose", "¡La música está todavía sonando!\n¿Está seguro que quiere cerrar AtomixMP3?"):
                 event.ignore()
                 return
-        if not self.selftest:
+        if not self.selftest and not self.panels.skip_save_on_close:
             self.save_settings()
         self.engine.stop_recording()
         self.stems.stop()

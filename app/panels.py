@@ -636,6 +636,27 @@ _EXTRA_STRINGS = {
                 "Français": "Titre|Artiste|Fois|Qui", "German": "Titel|Künstler|Mal|Wer"},
     "ReqToPl": {"Español": "A la playlist", "English": "To playlist", "Français": "À la playlist", "German": "Zur Playlist"},
     "ReqRemove": {"Español": "Quitar", "English": "Remove", "Français": "Retirer", "German": "Entfernen"},
+    "OptBackup": {"Español": "Copia de seguridad...", "English": "Backup...", "Français": "Sauvegarde...",
+                  "German": "Sicherung..."},
+    "BackupInfo": {"Español": "Guarda en un .zip tus ajustes, atajos, listas, biblioteca, BPM, la memoria de cada canción "
+                              "(hot cues, rejilla, tono) y los controles MIDI aprendidos; o recupéralos de una copia.",
+                   "English": "Saves your settings, shortcuts, lists, library, BPMs, song memory and learnt MIDI controls "
+                              "in one .zip, or restores them from a backup.",
+                   "Français": "Sauvegarde réglages, listes, mémoire des titres... dans un .zip.",
+                   "German": "Speichert Einstellungen, Listen, Song-Speicher... in einer .zip."},
+    "BackupExport": {"Español": "Exportar copia...", "English": "Export...", "Français": "Exporter...", "German": "Exportieren..."},
+    "BackupImport": {"Español": "Importar copia...", "English": "Import...", "Français": "Importer...", "German": "Importieren..."},
+    "BackupDone": {"Español": "Copia guardada en:\n%s\n(%d archivos y los ajustes)",
+                   "English": "Backup saved to:\n%s\n(%d files and the settings)",
+                   "Français": "Sauvegarde :\n%s\n(%d fichiers)", "German": "Gesichert:\n%s\n(%d Dateien)"},
+    "BackupAsk": {"Español": "Se reemplazarán tus ajustes, listas y memoria de canciones por los de la copia. ¿Seguir?",
+                  "English": "Your settings, lists and song memory will be replaced by the backup's. Continue?",
+                  "Français": "Remplacer vos réglages par ceux de la sauvegarde ?", "German": "Einstellungen ersetzen?"},
+    "BackupRestored": {"Español": "Copia recuperada (%d archivos y los ajustes). Cierra y vuelve a abrir AITOMIX para aplicarla.",
+                       "English": "Backup restored (%d files and the settings). Close and reopen AITOMIX to apply it.",
+                       "Français": "Restauré (%d fichiers). Redémarrez AITOMIX.", "German": "Wiederhergestellt (%d). AITOMIX neu starten."},
+    "BackupBad": {"Español": "Ese archivo no es una copia de AITOMIX (%s)", "English": "That file is not an AITOMIX backup (%s)",
+                  "Français": "Ce fichier n'est pas une sauvegarde AITOMIX (%s)", "German": "Keine AITOMIX-Sicherung (%s)"},
     "OptQuantize": {"Español": "Quantize", "English": "Quantize", "Français": "Quantize", "German": "Quantisierung"},
     "QuantizeTip": {"Español": "Hot cues, loops y cue caen siempre en el beat; los saltos mantienen el compás",
                     "English": "Hot cues, loops and cue always land on the beat; jumps keep the phase",
@@ -2986,6 +3007,7 @@ class AtomixBrowserPanels(QStackedWidget):
             ("visuals", "Visuals", "Seleccionar Plugin Visual...", None, self._open_visuals_dialog, "Visuals"),
             ("shortcuts", "Shortcuts", "Atajos de Teclado...", None, self._open_shortcuts_dialog, "Shortcuts"),
             ("midi", None, "Controlador MIDI...", None, self._open_midi_dialog, None),
+            ("backup", None, "Copia de seguridad...", None, self._open_backup_dialog, None),
             ("history", "History", "Historial...", None, self._save_history_dialog, "History"),
             ("website", "WebSite", "Página Web...", None, lambda: webbrowser.open("https://www.virtualdj.com"), "WebSite"),
             ("language", None, "Language", lambda: (None, f": {self.lang.lang_name}"), self._cyc_language, None),
@@ -3040,7 +3062,8 @@ class AtomixBrowserPanels(QStackedWidget):
         extra_names = {"updates": "CheckUpdates", "waveform": "OptWaveform", "ai_stems": "OptAiStems",
                        "youtube": "OptYouTube", "midi": "OptMidi", "wave_size": "OptWaveSize",
                        "wave_shape": "OptWaveShape", "eq_mode": "OptEqMode", "am_stems": "OptAmStems",
-                       "quantize": "OptQuantize", "requests": "OptRequests"}
+                       "quantize": "OptQuantize", "requests": "OptRequests",
+                       "backup": "OptBackup"}
         name = self.lang.get("Options", name_key, name_def) if name_key else (
             extra_string(self.lang, extra_names[key]) if key in extra_names else name_def)
         row.setName(name.strip())
@@ -3357,6 +3380,47 @@ class AtomixBrowserPanels(QStackedWidget):
             t.lang = L
         self._refresh_all_options()
         self._refresh_record_rows()
+
+    def _open_backup_dialog(self):
+        """Export / import the user's data in one .zip (backup.py)."""
+        L = self.lang
+        box = QMessageBox(self.window())
+        box.setWindowTitle(extra_string(L, "OptBackup").rstrip("."))
+        box.setText(extra_string(L, "BackupInfo"))
+        b_exp = box.addButton(extra_string(L, "BackupExport"), QMessageBox.ButtonRole.AcceptRole)
+        b_imp = box.addButton(extra_string(L, "BackupImport"), QMessageBox.ButtonRole.ActionRole)
+        box.addButton(QMessageBox.StandardButton.Cancel)
+        box.exec()
+        import backup
+        org, app = self.settings_ids()
+        if box.clickedButton() is b_exp:
+            if self.before_backup:
+                self.before_backup()             # current options and song memory first
+            name = time.strftime("AITOMIX-copia-%Y-%m-%d.zip")
+            fn, _ = QFileDialog.getSaveFileName(self.window(), extra_string(L, "BackupExport"),
+                                                os.path.join(os.path.expanduser("~/Desktop"), name), "Zip (*.zip)")
+            if fn:
+                r = backup.export_backup(fn, org, app, __version__)
+                QMessageBox.information(self.window(), "AITOMIX", extra_string(L, "BackupDone") % (fn, r["files"]))
+        elif box.clickedButton() is b_imp:
+            fn, _ = QFileDialog.getOpenFileName(self.window(), extra_string(L, "BackupImport"),
+                                                os.path.expanduser("~/Desktop"), "Zip (*.zip)")
+            if fn and QMessageBox.question(self.window(), "AITOMIX", extra_string(L, "BackupAsk")) == \
+                    QMessageBox.StandardButton.Yes:
+                try:
+                    r = backup.import_backup(fn, org, app)
+                except (ValueError, OSError, KeyError) as e:
+                    QMessageBox.warning(self.window(), "AITOMIX", extra_string(L, "BackupBad") % e)
+                    return
+                self.skip_save_on_close = True   # keep what was imported, not the current options
+                if self.after_import:
+                    self.after_import()          # reload song memory, BPMs, lists, library from the files
+                QMessageBox.information(self.window(), "AITOMIX", extra_string(L, "BackupRestored") % r["files"])
+
+    before_backup = None                     # set by the main window: save settings + song memory
+    after_import = None                      # set by the main window: reload what an import replaced
+    skip_save_on_close = False
+    settings_ids = staticmethod(lambda: ("AtomixMP3Replica", "AtomixMP3"))
 
     def _open_midi_dialog(self):
         ctrl = getattr(self, "midi_controller", None)

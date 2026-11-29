@@ -236,3 +236,32 @@ ok(d1.path == SONGS[1], "a song the user loads meanwhile is not replaced by the 
 import panels as _p2
 t_ = time.perf_counter(); _p2.UISpriteSheet(os.path.join(ASSETS, "UI", "bmp_198.png")); dt_ = time.perf_counter() - t_
 ok(dt_ < 0.1, f"button sprites prepared in {dt_ * 1000:.0f} ms (was ~230 ms)")
+
+# ---------- backup ----------
+import backup, crates, json as _js2, zipfile as _zf
+crates.create("Copia test"); crates.add("Copia test", SONGS[0])
+d1.hotcues = [SR * 2.0, None, None, None]; win._remember_tracks(); win.trackdb.save(force=True)
+st = QSettings(main.SETTINGS_ORG, main.SETTINGS_APP); st.setValue("options", _js2.dumps({"opt_wave_shape": "bars"}))
+st.setValue("geom_test", __import__("PySide6.QtCore", fromlist=["QByteArray"]).QByteArray(b"\x00\x01\xff"))
+zp = os.path.join(tempfile.mkdtemp(), "copia.zip")
+r_ = backup.export_backup(zp, main.SETTINGS_ORG, main.SETTINGS_APP, "test")
+names = _zf.ZipFile(zp).namelist()
+ok("tracks.json" in names and "lists/Copia test.m3u8" in names and "settings.json" in names
+   and not any(n.startswith(("stems", "models", "yt-dlp")) for n in names), f"export: {r_['files']} files + settings, no caches")
+# wipe and restore
+crates.delete("Copia test"); os.remove(win.trackdb.file); st.clear(); st.sync()
+r2 = backup.import_backup(zp, main.SETTINGS_ORG, main.SETTINGS_APP)
+st2 = QSettings(main.SETTINGS_ORG, main.SETTINGS_APP)
+ok("Copia test" in crates.names() and os.path.isfile(win.trackdb.file), "import brings back lists and song memory")
+ok(_js2.loads(st2.value("options"))["opt_wave_shape"] == "bars" and bytes(st2.value("geom_test")) == b"\x00\x01\xff",
+   "import brings back the settings (binary values too)")
+P.after_import()
+ok(win.trackdb.get(d1.path)["hotcues"][0] == 2.0, "after import the app reloads the song memory")
+bad = os.path.join(tempfile.mkdtemp(), "x.zip")
+with _zf.ZipFile(bad, "w") as z_:
+    z_.writestr("../evil.txt", "x")
+try:
+    backup.import_backup(bad, main.SETTINGS_ORG, main.SETTINGS_APP); ok(False, "rejects a non-backup zip")
+except ValueError:
+    ok(True, "rejects a zip that is not an AITOMIX backup")
+crates.delete("Copia test")
