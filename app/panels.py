@@ -596,7 +596,20 @@ _EXTRA_STRINGS = {
                    "Français": "Moitiés (A haut, B bas)", "German": "Hälften (A oben, B unten)"},
     "OptMidi": {"Español": "Controlador MIDI...", "English": "MIDI controller...",
                 "Français": "Contrôleur MIDI...", "German": "MIDI-Controller..."},
-    "OptYouTube": {"Español": "YouTube", "English": "YouTube", "Français": "YouTube", "German": "YouTube"},
+    "OptYouTube": {"Español": "Música online", "English": "Online music", "Français": "Musique en ligne",
+                   "German": "Online-Musik"},
+    "SrcSoundCloud": {"Español": "SoundCloud", "English": "SoundCloud", "Français": "SoundCloud", "German": "SoundCloud"},
+    "ScHint": {"Español": "Escribe y pulsa Enter para buscar en SoundCloud", "English": "Type and press Enter to search SoundCloud",
+               "Français": "Tapez et appuyez sur Entrée pour chercher sur SoundCloud",
+               "German": "Eingeben und Enter drücken, um SoundCloud zu durchsuchen"},
+    "ScSearching": {"Español": "Buscando en SoundCloud…", "English": "Searching SoundCloud…",
+                    "Français": "Recherche sur SoundCloud…", "German": "Suche auf SoundCloud…"},
+    "ScErrPreview": {"Español": "SoundCloud solo da 30 s de esta canción (es de pago, Go+)",
+                     "English": "SoundCloud only gives 30 s of this song (paid, Go+)",
+                     "Français": "SoundCloud ne donne que 30 s (titre payant, Go+)",
+                     "German": "SoundCloud liefert nur 30 s (kostenpflichtig, Go+)"},
+    "ScOpen": {"Español": "Abrir en SoundCloud", "English": "Open on SoundCloud", "Français": "Ouvrir sur SoundCloud",
+               "German": "Auf SoundCloud öffnen"},
     "SrcLocal": {"Español": "Mi música", "English": "My music", "Français": "Ma musique", "German": "Meine Musik"},
     "SrcYouTube": {"Español": "YouTube", "English": "YouTube", "Français": "YouTube", "German": "YouTube"},
     "YtHint": {"Español": "Escribe y pulsa Enter para buscar en YouTube", "English": "Type and press Enter to search YouTube",
@@ -1435,6 +1448,7 @@ class YouTubeTable(DraggableTrackTable):
         for r, res in enumerate(results):
             it0 = QTableWidgetItem(self.cd_icon, res.title)
             it0.setData(Qt.ItemDataRole.UserRole, res.path)
+            it0.setData(Qt.ItemDataRole.UserRole + 1, res.url)
             it0.setToolTip(f"{res.author} - {res.title}")
             self.setItem(r, 0, it0)
             self.setItem(r, 1, QTableWidgetItem(res.author))
@@ -1460,14 +1474,18 @@ class YouTubeTable(DraggableTrackTable):
         a1 = menu.addAction(extra_string(self.lang, "LoadDeck1"))
         a2 = menu.addAction(extra_string(self.lang, "LoadDeck2"))
         menu.addSeparator()
-        ao = menu.addAction(extra_string(self.lang, "YtOpen"))
+        sc = youtube.source_of(path) == youtube.SC_SCHEME
+        it = self.item(self.currentRow(), 0)
+        page = it.data(Qt.ItemDataRole.UserRole + 1) if it else ""
+        ao = menu.addAction(extra_string(self.lang, "ScOpen" if sc else "YtOpen"))
+        ao.setEnabled(bool(page) or not sc)
         act = menu.exec(self.viewport().mapToGlobal(pos))
         if act == a1:
             self.load_requested.emit(path, 1)
         elif act == a2:
             self.load_requested.emit(path, 2)
         elif act == ao:
-            webbrowser.open(f"https://www.youtube.com/watch?v={youtube.video_id(path)}")
+            webbrowser.open(page or f"https://www.youtube.com/watch?v={youtube.video_id(path)}")
 
 
 # ---------- Main 6-Panel Container ----------
@@ -2075,7 +2093,7 @@ class AtomixBrowserPanels(QStackedWidget):
         top.addSpacing(6)
         # Source: my music / YouTube (only with Opciones -> YouTube: Activo)
         self.src_btns = {}
-        for key in ("local", "youtube"):
+        for key in ("local", "youtube", "soundcloud"):
             b = QPushButton()
             b.setCheckable(True)
             b.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -2184,14 +2202,18 @@ class AtomixBrowserPanels(QStackedWidget):
             youtube.check_for_update_async()
 
     def set_search_source(self, key: str):
-        if key == "youtube" and not self.opt_youtube:
+        if key in ("youtube", "soundcloud") and not self.opt_youtube:
             key = "local"
+        if key != self._search_source and key in ("youtube", "soundcloud"):
+            self.yt_table.set_results([])           # results of the other source don't apply
+            self._yt_query_id += 1
         self._search_source = key
         for k, b in self.src_btns.items():
             b.setChecked(k == key)
-        self.search_stack.setCurrentWidget(self.yt_table if key == "youtube" else self.search_table)
-        yt = key == "youtube"
-        self.search_edit.setPlaceholderText(extra_string(self.lang, "YtHint") if yt else "")
+        yt = key in ("youtube", "soundcloud")
+        self.search_stack.setCurrentWidget(self.yt_table if yt else self.search_table)
+        self.search_edit.setPlaceholderText(
+            extra_string(self.lang, "ScHint" if key == "soundcloud" else "YtHint") if yt else "")
         self.lbl_yt_status.setText("" if not yt else (
             "" if youtube.available() else extra_string(self.lang, "YtMissing")))
         if not yt:
@@ -2205,10 +2227,10 @@ class AtomixBrowserPanels(QStackedWidget):
             self._run_search(text)
 
     def _on_search_enter(self):
-        if self._search_source == "youtube":
-            self.search_youtube(self.search_edit.text())
+        if self._search_source in ("youtube", "soundcloud"):
+            self.search_youtube(self.search_edit.text(), self._search_source)
 
-    def search_youtube(self, query: str):
+    def search_youtube(self, query: str, source: str = "youtube"):
         if not query.strip():
             return
         if not youtube.available():
@@ -2216,11 +2238,11 @@ class AtomixBrowserPanels(QStackedWidget):
             return
         self._yt_query_id += 1
         qid = self._yt_query_id
-        self.set_yt_status(extra_string(self.lang, "YtSearching"))
+        self.set_yt_status(extra_string(self.lang, "ScSearching" if source == "soundcloud" else "YtSearching"))
 
         def run():
             try:
-                res, err = youtube.search(query), ""
+                res, err = youtube.search(query, source=source), ""
             except youtube.YouTubeError as e:
                 res, err = [], e.kind
             except Exception:
@@ -2721,12 +2743,12 @@ class AtomixBrowserPanels(QStackedWidget):
         L = self.lang
         col = lambda k, d: L.get("Columns", k, d)
         for k, b in self.src_btns.items():
-            b.setText(extra_string(L, "SrcLocal" if k == "local" else "SrcYouTube"))
+            b.setText(extra_string(L, {"local": "SrcLocal", "youtube": "SrcYouTube"}.get(k, "SrcSoundCloud")))
         self.yt_table.lang = L
         self.yt_table.setHorizontalHeaderLabels([col("Title", "Título"), col("Author", "Autor"),
                                                  extra_string(L, "ColDuration")])
-        if self._search_source == "youtube":
-            self.search_edit.setPlaceholderText(extra_string(L, "YtHint"))
+        if self._search_source in ("youtube", "soundcloud"):
+            self.search_edit.setPlaceholderText(extra_string(L, "ScHint" if self._search_source == "soundcloud" else "YtHint"))
         for u in self.fx_cols:
             u._bind()
         for r in self.fx_racks:

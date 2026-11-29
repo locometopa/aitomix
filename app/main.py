@@ -500,7 +500,7 @@ class AtomixMP3Window(QWidget):
                 "Security", "Una canción está sonando en este plato.\n¿Está seguro que quiere pararla?"
             ):
                 return
-        if is_stream_path(path) and youtube.video_id(path) not in youtube.STORE:
+        if is_stream_path(path) and not youtube.in_memory(path):
             # not in memory yet: fetch it first (this deck keeps playing meanwhile)
             if not self.panels.opt_youtube:
                 return
@@ -538,7 +538,7 @@ class AtomixMP3Window(QWidget):
 
     def _on_yt_failed(self, path: str, chan: int, kind: str):
         msg = extra_string(self.lang, {"network": "YtErrNetwork", "unavailable": "YtErrUnavailable",
-                                            "updated": "YtErrUpdated"}.get(kind, "YtErrFailed"))
+                                            "updated": "YtErrUpdated", "preview": "ScErrPreview"}.get(kind, "YtErrFailed"))
         self.engine.decks[chan].error_msg = msg
         self.panels.set_yt_status(msg)
         self.update()
@@ -1584,6 +1584,7 @@ def _selftest(app) -> int:
             "last_error": e.last_error,
             "stems": stems_info,
             "stems_error": win.stems.last_error,
+            "icon": not app.windowIcon().isNull(),
         }
         # YouTube source: yt-dlp and its YouTube extractor must be in the bundle (no network needed)
         try:
@@ -1608,12 +1609,29 @@ def _selftest(app) -> int:
     return code
 
 
+def _set_app_icon(app):
+    """AITOMIX icon on the window and in the Windows taskbar (its own taskbar group, also
+    when run from source, where Windows would otherwise show it as 'python')."""
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("AITOMIX.DJ")
+        except (AttributeError, OSError):
+            pass
+    ico = os.path.join(assets_dir(), "aitomix.ico")
+    if os.path.isfile(ico):
+        from PySide6.QtGui import QIcon
+        app.setWindowIcon(QIcon(ico))
+
+
 def main():
     if "--selftest" in sys.argv:
         os.environ["QT_QPA_PLATFORM"] = "offscreen"
         app = QApplication(sys.argv)
+        _set_app_icon(app)
         sys.exit(_selftest(app))
     app = QApplication(sys.argv)
+    _set_app_icon(app)
     if _another_instance_running():
         lang_path = QSettings(SETTINGS_ORG, SETTINGS_APP).value("language", "", str)
         if lang_path and not os.path.isabs(lang_path):

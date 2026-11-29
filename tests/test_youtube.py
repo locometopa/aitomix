@@ -130,6 +130,38 @@ import youtube as _y
 _y._ytdlp(); _y._activate_newest()
 ok("yt_dlp" in sys.modules and _y._active_dir is None, "never swapped after yt-dlp is loaded (it patches urllib3)")
 
+# ---------- SoundCloud: paths, HLS loading (local server) ----------
+ok(yt.path_for("123", yt.SC_SCHEME) == "soundcloud:123" and yt.video_id("soundcloud:123") == "123"
+   and yt.source_of("soundcloud:123") == "soundcloud" and yt.store_key("youtube:abc") == "abc",
+   "soundcloud:<id> paths")
+ok(is_stream_path("soundcloud:123"), "soundcloud paths decode from memory")
+import http.server, threading as _th
+blob = open(SONGS[0], "rb").read()
+cut = [0, 30000, len(blob) // 2, len(blob)]
+seg_hits = []
+class H(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def do_GET(self):
+        if self.path.startswith("/list.m3u8"):
+            body = ("#EXTM3U\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-MAP:URI=\"init.bin\"\n"
+                    "#EXTINF:10,\nseg1.bin\n#EXTINF:10,\nseg2.bin\n#EXT-X-ENDLIST\n").encode()
+        else:
+            i = {"init.bin": 0, "seg1.bin": 1, "seg2.bin": 2}[self.path.strip("/")]
+            seg_hits.append(i)
+            body = blob[cut[i]:cut[i + 1]]
+        self.send_response(200); self.send_header("Content-Length", str(len(body))); self.end_headers()
+        self.wfile.write(body)
+srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+_th.Thread(target=srv.serve_forever, daemon=True).start()
+prog = []
+data = yt._fetch_hls(f"http://127.0.0.1:{srv.server_address[1]}/list.m3u8", {}, prog.append)
+ok(data == blob and sorted(seg_hits) == [0, 1, 2] and prog[-1] == 1.0, "HLS: init + segments joined in order (parallel)")
+srv.shutdown()
+P.set_search_source("soundcloud")
+ok(P.search_stack.currentWidget() is P.yt_table and "SoundCloud" in P.search_edit.placeholderText()
+   and not P.src_btns["soundcloud"].isHidden(), "SoundCloud source button and hint")
+P.set_search_source("local")
+
 # ---------- real YouTube (needs internet) ----------
 try:
     import urllib.request
@@ -150,6 +182,19 @@ if online and yt.available():
            f"real song loaded into memory and onto deck A in {time.time() - t0:.1f} s (BPM {d1.bpm:.1f})")
         ok(not any(f.endswith((".webm", ".m4a", ".opus")) for _, _, fs in os.walk(os.environ["APPDATA"]) for f in fs),
            "no audio file written")
+    # real SoundCloud
+    P.set_search_source("soundcloud")
+    P.search_youtube("daft punk one more time", "soundcloud")
+    ok(pump(40, lambda: P.yt_table.rowCount() > 0), f"real SoundCloud search: {P.yt_table.rowCount()} results")
+    if P.yt_table.rowCount():
+        durs = [P.yt_table.item(r_, 2).text() for r_ in range(P.yt_table.rowCount())]
+        ok("0:30" not in durs, "30 s previews left out")
+        path = P.yt_table.item(0, 0).data(Qt.ItemDataRole.UserRole)
+        t0 = time.time()
+        win.load_track_to_deck(path, 2)
+        d2_ = win.engine.decks[2]
+        ok(pump(90, lambda: d2_.path == path and d2_.samples is not None) and len(d2_.samples) > 44100 * 60,
+           f"real SoundCloud song on deck B in {time.time() - t0:.1f} s ({len(d2_.samples) / 44100:.0f} s long)")
 else:
     print("PASS (offline: real YouTube check skipped)")
 

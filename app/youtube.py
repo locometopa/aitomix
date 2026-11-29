@@ -1,5 +1,7 @@
-"""YouTube as a track source: search, and load a song's audio into memory (nothing is
-written to disk). Disabled by default (Opciones -> YouTube).
+"""Online track sources (YouTube, SoundCloud): search, and load a song's audio into
+memory (nothing is written to disk). Disabled by default (Opciones -> Música online).
+SoundCloud songs come as HLS (an init block + ~10 s segments), fetched in parallel and
+joined in memory; 30-second previews (paid Go+ songs) are left out.
 
   search(query)        -> [YtResult]                (blocking: call from a thread)
   fetch(video_id, ...) -> stores the audio in STORE (blocking: call from a thread)
@@ -30,6 +32,9 @@ from audio_engine import register_stream_source
 from paths import user_data_dir
 
 SCHEME = "youtube"
+SC_SCHEME = "soundcloud"
+SOURCES = (SCHEME, SC_SCHEME)
+HLS_WORKERS = 8
 CHUNK = 1 << 20                  # ranged requests: YouTube throttles single long downloads
 MAX_DURATION = 30 * 60           # longer videos (mixes, live) are not offered
 STORE_MAX_BYTES = 250 << 20      # songs kept in memory (reloads, AutoMix) before the oldest goes
@@ -45,18 +50,37 @@ class YtResult:
     title: str
     author: str
     duration: float
+    source: str = SCHEME
+    url: str = ""                 # web page (context menu "Abrir en ...")
 
     @property
     def path(self) -> str:
-        return path_for(self.id)
+        return path_for(self.id, self.source)
 
 
-def path_for(video_id: str) -> str:
-    return f"{SCHEME}:{video_id}"
+def path_for(video_id: str, source: str = SCHEME) -> str:
+    return f"{source}:{video_id}"
 
 
 def video_id(path: str) -> str:
-    return path.split(":", 1)[1] if path.startswith(SCHEME + ":") else ""
+    """Id of a 'youtube:...' or 'soundcloud:...' path."""
+    scheme, sep, rest = (path or "").partition(":")
+    return rest if sep and scheme in SOURCES else ""
+
+
+def source_of(path: str) -> str:
+    scheme = (path or "").partition(":")[0]
+    return scheme if scheme in SOURCES else ""
+
+
+def store_key(path: str) -> str:
+    """Memory-store key: YouTube ids alone (as before), other sources prefixed."""
+    src, vid = source_of(path), video_id(path)
+    return vid if src == SCHEME else f"{src}:{vid}"
+
+
+def in_memory(path: str) -> bool:
+    return store_key(path) in STORE
 
 
 def split_title(title: str, channel: str) -> tuple[str, str]:
@@ -108,7 +132,8 @@ class MemoryStore:
 
 
 STORE = MemoryStore()
-register_stream_source(SCHEME, lambda path: STORE.get(video_id(path)))
+for _src in SOURCES:
+    register_stream_source(_src, lambda path: STORE.get(store_key(path)))
 
 
 # ---------- yt-dlp (bundled, or a newer copy in the user folder) ----------
@@ -275,28 +300,123 @@ _BASE_OPTS = {"quiet": True, "no_warnings": True, "skip_download": True, "noplay
 
 
 # ---------- search ----------
-def search(query: str, limit: int = 25) -> list[YtResult]:
+SC_PREVIEW_SEC = 30.0
+
+
+def search(query: str, limit: int = 25, source: str = SCHEME) -> list[YtResult]:
     query = (query or "").strip()
     if not query:
         return []
+    prefix = "scsearch" if source == SC_SCHEME else "ytsearch"
 
     def run():
         yt = _ytdlp()
         with yt.YoutubeDL({**_BASE_OPTS, "extract_flat": True}) as y:
-            info = y.extract_info(f"ytsearch{int(limit)}:{query}", download=False)
+            info = y.extract_info(f"{prefix}{int(limit)}:{query}", download=False)
         out = []
         for e in info.get("entries") or []:
             dur = e.get("duration")
             if not e.get("id") or not dur or dur > MAX_DURATION or e.get("live_status") in ("is_live", "is_upcoming"):
                 continue
+            if source == SC_SCHEME and abs(float(dur) - SC_PREVIEW_SEC) < 0.5:
+                continue                      # 30 s preview of a paid (Go+) song
             title, author = split_title(e.get("title", ""), e.get("channel") or e.get("uploader") or "")
-            out.append(YtResult(e["id"], title, author, float(dur)))
+            page = e.get("webpage_url") or ""
+            if source == SCHEME and not page:
+                page = f"https://www.youtube.com/watch?v={e['id']}"
+            out.append(YtResult(str(e["id"]), title, author, float(dur), source, page))
         return out
 
     return _with_update_retry(run)
 
 
 # ---------- load into memory ----------
+def fetch_path(path: str, progress=None, cancel: threading.Event | None = None) -> dict:
+    """Loads a 'youtube:...' or 'soundcloud:...' song into memory."""
+    if source_of(path) == SC_SCHEME:
+        return fetch_soundcloud(video_id(path), progress, cancel)
+    return fetch(video_id(path), progress, cancel)
+
+
+def _get(url: str, headers: dict, timeout: float = 20) -> bytes:
+    with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=timeout) as r:
+        return r.read()
+
+
+def _fetch_hls(url: str, headers: dict, progress=None, cancel=None) -> bytes:
+    """Downloads an HLS (VOD) playlist: init segment + media segments, in parallel."""
+    from concurrent.futures import ThreadPoolExecutor
+    import urllib.parse
+    text = _get(url, headers).decode("utf-8", "replace")
+    if "#EXT-X-KEY" in text and "METHOD=NONE" not in text:
+        raise YouTubeError("unavailable", "encrypted stream")
+    init, segs = None, []
+    for line in text.splitlines():
+        line = line.strip()
+        if line.startswith("#EXT-X-MAP"):
+            m = re.search(r'URI="([^"]+)"', line)
+            if m:
+                init = urllib.parse.urljoin(url, m.group(1))
+        elif line and not line.startswith("#"):
+            segs.append(urllib.parse.urljoin(url, line))
+    if not segs:
+        raise YouTubeError("failed", "empty playlist")
+    parts: list[bytes | None] = [None] * len(segs)
+    done = [0]
+
+    def one(i):
+        if cancel is not None and cancel.is_set():
+            return
+        parts[i] = _get(segs[i], headers)
+        done[0] += 1
+        if progress:
+            progress(done[0] / len(segs))
+
+    with ThreadPoolExecutor(HLS_WORKERS) as ex:
+        list(ex.map(one, range(len(segs))))
+    if cancel is not None and cancel.is_set():
+        raise YouTubeError("cancelled")
+    head = _get(init, headers) if init else b""
+    return head + b"".join(p for p in parts if p)
+
+
+def fetch_soundcloud(track_id: str, progress=None, cancel: threading.Event | None = None) -> dict:
+    key = f"{SC_SCHEME}:{track_id}"
+    item = STORE.get(key)
+    if item is not None:
+        return item[1]
+
+    def info():
+        yt = _ytdlp()
+        fmt = "hls_aac_160k/hls_aac_96k/http_mp3_1_0/bestaudio[format_id!*=preview]/bestaudio"
+        with yt.YoutubeDL({**_BASE_OPTS, "format": fmt}) as y:
+            try:
+                return y.extract_info(f"https://api.soundcloud.com/tracks/soundcloud%3Atracks%3A{track_id}",
+                                      download=False)
+            except yt.utils.DownloadError as e:
+                raise YouTubeError("unavailable", str(e)) from e
+
+    inf = _with_update_retry(info)
+    if "preview" in str(inf.get("format_id", "")):
+        raise YouTubeError("preview", "30 s preview only")
+    headers = dict(inf.get("http_headers") or {})
+    try:
+        if str(inf.get("protocol", "")).startswith("m3u8"):
+            data = _fetch_hls(inf["url"], headers, progress, cancel)
+        else:
+            data = _get(inf["url"], headers, 60)
+            if progress:
+                progress(1.0)
+    except urllib.error.HTTPError as e:
+        raise YouTubeError("failed", str(e)) from e
+    except urllib.error.URLError as e:
+        raise YouTubeError("network", str(e)) from e
+    title, author = split_title(inf.get("title", ""), inf.get("uploader") or "")
+    meta = {"title": title, "author": author, "id": track_id, "duration": inf.get("duration")}
+    STORE.put(key, data, meta)
+    return meta
+
+
 def fetch(vid: str, progress=None, cancel: threading.Event | None = None) -> dict:
     """Puts the audio of a video in STORE (if not there yet) and returns its metadata.
     progress(fraction) is called as the data arrives."""
@@ -391,7 +511,7 @@ class Loader(QObject):
 
         def run():
             try:
-                fetch(video_id(path), lambda f: self.progress.emit(chan, f), cancel)
+                fetch_path(path, lambda f: self.progress.emit(chan, f), cancel)
             except YouTubeError as e:
                 if e.kind != "cancelled":
                     self.failed.emit(path, chan, e.kind)
