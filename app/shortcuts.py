@@ -104,7 +104,10 @@ _ACTIONS = [
     ("load_selected", "Deck", "Cargar la canción seleccionada", "Load selected song", True, False),
     ("add_playlist", "Browser", "Añadir la selección a la Playlist", "Add selection to playlist", False, False),
     *[(f"sample{i}", "Samples", f"Sample {i}", f"Sample {i}", False, False) for i in range(1, 13)],
-    ("siren", "Samples", "Sirena dub (mientras se pulsa)", "Dub siren (while held)", False, True),
+    ("siren", "Samples", "Sirena / FX (mientras se pulsa)", "Siren / FX (while held)", False, True),
+    *[(f"fxsound_{m}", "Samples", f"{t} (mientras se pulsa)", f"{te} (while held)", False, True)
+      for m, t, te in (("horn", "Bocina de aire", "Air horn"), ("laser", "Láser", "Laser"), ("riser", "Riser", "Riser"),
+                       ("raid", "Sirena antiaérea", "Air-raid siren"))],
     ("record", "Record", "Iniciar/Parar la grabación", "Start/stop recording", False, False),
     ("record_split", "Record", "Partir a otra pista", "Split to a new track", False, False),
     ("panel_files", "Window", "Panel: Lista de Canciones", "Panel: Song list", False, False),

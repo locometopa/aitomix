@@ -56,6 +56,7 @@ ok(pm is not None and len(pm.controls) >= 40, f"Party Mix profile loaded ({len(p
 ok(len(pm.by_msg) == len([c for c in pm.controls if c["type"]]), "every mapped control has its own MIDI message")
 
 win = main.AtomixMP3Window(ASSETS); win.show()
+win.panels.opt_quantize = False; win._apply_stem_options()  # exact positions here; quantize has its own tests
 e = win.engine; d1, d2 = e.decks[1], e.decks[2]
 win.load_track_to_deck(SONGS[0], 1); win.load_track_to_deck(SONGS[1], 2)
 fb = FakeBackend()

@@ -15,7 +15,19 @@ import tempfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 total_pass = total_fail = 0
 failed_suites = []
+def _clear_test_settings():
+    """Each suite starts from clean settings (a suite that switches skin must not leak it)."""
+    try:
+        from PySide6.QtCore import QSettings
+        st = QSettings("AtomixMP3ReplicaTest", "AtomixMP3")
+        st.clear()
+        st.sync()
+    except Exception:
+        pass
+
+
 for path in sorted(glob.glob(os.path.join(ROOT, "tests", "test_*.py"))):
+    _clear_test_settings()
     env = dict(os.environ, AITOMIX_TEST_APPDATA=tempfile.mkdtemp(prefix="aitomix_test_"), SP=tempfile.gettempdir())
     r = subprocess.run([sys.executable, "-u", path], cwd=ROOT, env=env, capture_output=True, text=True,
                        encoding="utf-8", errors="replace", timeout=600)

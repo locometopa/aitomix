@@ -14,13 +14,24 @@ master, so it is heard, recorded and broadcast like the samples.
 and spins down slowly when released. Timbre from a reference recording: strong 2nd
 harmonic, then 3rd and 4th. In this mode rate = spin-up time (0.5 .. 12 s; spin-down
 takes 1.5 x longer), pitch = top note, depth = swell of the rotating horn.
+
+Party sounds, same block, each with its own knob values:
+  "horn"   air horn: brassy bursts ("PAAAP-PAP-PAP") while held
+           rate = burst speed (0.12 .. 0.6 s), pitch = note, depth = pitch drop at each burst end
+  "laser"  the 90s "piuuu" zap, repeated while held
+           rate = repeat time (0.1 .. 1 s), pitch = start note, depth = zap length (50 .. 500 ms)
+  "riser"  tension build: noise + rising tone while held, holds at the top
+           rate = build time (2 .. 16 s), pitch = top note, depth = noise amount
 """
 import math
 
 import numpy as np
 
 SR = 44100
-MODES = ("rise", "fall", "wave", "twotone", "raid")
+MODES = ("rise", "fall", "wave", "twotone", "raid", "horn", "laser", "riser")
+OWN_KNOBS = ("raid", "horn", "laser", "riser")          # modes whose rate/pitch/depth are their own
+MODE_DEFAULTS = {"raid": (0.654, 0.633, 0.6), "horn": (0.5, 0.342, 0.4),
+                 "laser": (0.5, 0.6, 0.4), "riser": (0.5, 0.7, 0.6)}
 VOLUME_GAIN = 1.0     # Vol. 70 % = about 6 dB over a song at its normal level; 100 % = +3 dB more
 RAID_HARMONICS = (1.0, 0.85, 0.42, 0.28, 0.12, 0.06)   # fundamental, 2nd ... 6th
 RAID_SWELL_HZ = 0.25                                    # the horn turning: louder every ~4 s
@@ -43,6 +54,22 @@ def spinup_sec(v):
     return 0.5 * 24.0 ** v
 
 
+def burst_sec(v):
+    return 0.12 * 5.0 ** v
+
+
+def repeat_sec(v):
+    return 0.1 * 10.0 ** v
+
+
+def zap_sec(v):
+    return 0.05 * 10.0 ** v
+
+
+def build_sec(v):
+    return 2.0 * 8.0 ** v
+
+
 class DubSiren:
     def __init__(self):
         self.rate, self.pitch, self.depth = 0.45, 0.45, 0.5
@@ -50,7 +77,11 @@ class DubSiren:
         self.mode, self.wave = "rise", "square"
         # air-raid siren keeps its own knob values (defaults from the reference recording:
         # top note 645 Hz, 4 s to spin up)
-        self.raid_rate, self.raid_pitch, self.raid_depth = 0.654, 0.633, 0.6
+        for m, (r_, p_, d_) in MODE_DEFAULTS.items():
+            setattr(self, f"{m}_rate", r_)
+            setattr(self, f"{m}_pitch", p_)
+            setattr(self, f"{m}_depth", d_)
+        self._t = 0                        # frames since the button was pressed
         self.on = False                    # button held
         self._env = 0.0
         self._lfo = 0.0
@@ -64,13 +95,15 @@ class DubSiren:
 
     # ----- settings -----
     def to_dict(self) -> dict:
-        return {k: getattr(self, k) for k in ("rate", "pitch", "depth", "echo", "echo_time", "volume", "mode", "wave",
-                                              "raid_rate", "raid_pitch", "raid_depth")}
+        keys = ["rate", "pitch", "depth", "echo", "echo_time", "volume", "mode", "wave"]
+        keys += [f"{m}_{k}" for m in OWN_KNOBS for k in ("rate", "pitch", "depth")]
+        return {k: getattr(self, k) for k in keys}
 
     def from_dict(self, d: dict):
         if not isinstance(d, dict):
             return
-        for k in ("rate", "pitch", "depth", "echo", "echo_time", "volume", "raid_rate", "raid_pitch", "raid_depth"):
+        for k in ["rate", "pitch", "depth", "echo", "echo_time", "volume"] + \
+                [f"{m}_{k}" for m in OWN_KNOBS for k in ("rate", "pitch", "depth")]:
             if isinstance(d.get(k), (int, float)):
                 setattr(self, k, float(min(max(d[k], 0.0), 1.0)))
         if d.get("mode") in MODES:
@@ -81,13 +114,14 @@ class DubSiren:
     # ----- control -----
     def knob_attr(self, key: str) -> str:
         """Attribute a knob drives: the air-raid siren has its own spin-up, top note and swell."""
-        if self.mode == "raid" and key in ("rate", "pitch", "depth"):
-            return "raid_" + key
+        if self.mode in OWN_KNOBS and key in ("rate", "pitch", "depth"):
+            return f"{self.mode}_{key}"
         return key
 
     def press(self):
         if not self.on:
             self._lfo = 0.0                # every press starts the sweep from the bottom
+            self._t = 0
         self.on = True
 
     def release(self):
@@ -127,11 +161,67 @@ class DubSiren:
         air = self._rng.standard_normal(frames) * 0.08                   # the rush of air
         return (tone * 0.6 + air) * (s ** 1.4) * swell
 
+    def _horn(self, t: np.ndarray) -> np.ndarray:
+        """Air horn: saw chord (root, fifth, octave) in bursts, the pitch dropping at each burst end."""
+        period = burst_sec(self.horn_rate)
+        bp = (t / SR / period) % 1.0
+        gate = np.clip((0.72 - bp) * 40.0, 0.0, 1.0) * np.clip(bp * 200.0, 0.0, 1.0)   # 72 % on, soft edges
+        f = pitch_hz(self.horn_pitch) * (1.0 - 0.3 * self.horn_depth * np.clip((bp - 0.45) / 0.27, 0, 1) ** 2)
+        ph = self._phase + np.cumsum(f) / SR
+        self._phase = float(ph[-1] % 1.0)
+        saw = lambda m: 2.0 * ((ph * m) % 1.0) - 1.0
+        x = saw(1.0) + 0.7 * saw(1.498) + 0.5 * saw(2.003)
+        return np.tanh(1.6 * x) * 0.75 * gate
+
+    def _laser(self, t: np.ndarray) -> np.ndarray:
+        """Laser zap: a fast exponential pitch dive, repeated while held."""
+        rep = repeat_sec(self.laser_rate) * SR
+        zl = zap_sec(self.laser_depth) * SR
+        local = t % rep
+        u = np.clip(local / zl, 0.0, 1.0)
+        f = pitch_hz(self.laser_pitch) * 4.0 * (1.0 / 16.0) ** u          # two octaves above -> two below
+        ph = self._phase + np.cumsum(f) / SR
+        self._phase = float(ph[-1] % 1.0)
+        amp = np.where(local < zl, (1.0 - u) ** 1.5, 0.0) * np.clip(local / 40.0, 0.0, 1.0)
+        return np.tanh(4.0 * np.sin(2.0 * np.pi * ph)) * 1.0 * amp
+
+    def _riser(self, t: np.ndarray, frames: int) -> np.ndarray:
+        """Riser: noise and a saw rising together for the build time, then holding at the top."""
+        u = np.clip(t / (build_sec(self.riser_rate) * SR), 0.0, 1.0)
+        f = pitch_hz(self.riser_pitch) * (1.0 / 8.0) * 8.0 ** u           # three octaves up
+        ph = self._phase + np.cumsum(f) / SR
+        self._phase = float(ph[-1] % 1.0)
+        tone = 2.0 * (ph % 1.0) - 1.0
+        noise = self._rng.standard_normal(frames)
+        # brighter as it rises: a one-pole high-pass whose cutoff follows the build
+        from scipy.signal import lfilter
+        zi = getattr(self, "_hp_zi", None)
+        if zi is None:
+            zi = np.zeros(1)
+        hp = np.empty(frames)
+        for i in range(0, frames, 128):                  # coefficient per 128 samples
+            ai = float(0.6 + 0.38 * u[i])
+            hp[i:i + 128], zi = lfilter([ai, -ai], [1.0, -ai], noise[i:i + 128], zi=zi)
+        self._hp_zi = zi
+        mix = self.riser_depth
+        return (tone * (1.0 - 0.7 * mix) * 0.65 + hp * mix * 0.55) * (0.25 + 0.75 * u ** 1.5)
+
     def render(self, frames: int) -> np.ndarray | None:
         """(frames, 2) float32, or None when silent."""
         if not self.sounding:
             return None
         n = np.arange(frames, dtype=np.float64)
+        if self.mode in ("horn", "laser", "riser"):
+            target = 1.0 if self.on else 0.0
+            rel = 0.3 if self.mode == "riser" else 0.03
+            step = 1.0 / (0.003 * SR) if self.on else 1.0 / (rel * SR)
+            env = np.clip(self._env + (n + 1) * (step if target > self._env else -step),
+                          min(self._env, target), max(self._env, target))
+            self._env = float(env[-1])
+            t = self._t + n
+            self._t += frames
+            x = self._horn(t) if self.mode == "horn" else (self._laser(t) if self.mode == "laser" else self._riser(t, frames))
+            return self._echo_out((x * env).astype(np.float32), frames, self.on or self._env > 1e-4)
         if self.mode == "raid":
             dry = self._raid(n, frames).astype(np.float32)
             self._env = 0.0

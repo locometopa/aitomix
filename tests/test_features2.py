@@ -25,6 +25,7 @@ def pump(sec, until=None):
     return bool(until and until())
 
 win = main.AtomixMP3Window(ASSETS); win.show()
+win.panels.opt_quantize = False; win._apply_stem_options()  # exact positions here; quantize has its own tests
 win.panels.opt_ai_stems = "off"; win._apply_stem_options()
 e = win.engine; d1, d2 = e.decks[1], e.decks[2]
 win.load_track_to_deck(SONGS[0], 1); win.load_track_to_deck(SONGS[1], 2)
@@ -116,11 +117,11 @@ for _ in range(1200):
     e.mix_block(512)
 ok(not sir.sounding and np.abs(e.mix_block(512)).max() < 1e-6, "…then silence")
 modes_seen, waves_seen = set(), set()
-for k_ in range(5):
+for k_ in range(8):
     modes_seen.add(sir.mode); smouse(_EV.Type.MouseButtonPress, _PF(sw.sel_rects()["mode"].center())); smouse(_EV.Type.MouseButtonRelease, _PF(sw.sel_rects()["mode"].center()))
 for k_ in range(3):
     waves_seen.add(sir.wave); smouse(_EV.Type.MouseButtonPress, _PF(sw.sel_rects()["wave"].center())); smouse(_EV.Type.MouseButtonRelease, _PF(sw.sel_rects()["wave"].center()))
-ok(modes_seen == {"rise", "fall", "wave", "twotone", "raid"} and waves_seen == {"square", "saw", "sine"},
+ok(modes_seen >= {"rise", "fall", "wave", "twotone", "raid", "horn", "laser", "riser"} and waves_seen == {"square", "saw", "sine"},
    "mode (sube/baja/ola/2 tonos/antiaérea) and wave (cuadrada/sierra/seno) selectors")
 # air-raid siren: spins up while held, holds its note, spins down slowly after release
 sir.mode = "raid"; sir.echo = 0.0

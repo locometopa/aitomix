@@ -90,6 +90,7 @@ ok(keydetect.compatible("8A", "9A") == 1 and keydetect.compatible("8A", "8B") ==
 
 # ---------- window: per-song memory ----------
 win = main.AtomixMP3Window(ASSETS); win.show()
+win.panels.opt_quantize = False; win._apply_stem_options()  # exact positions here; quantize has its own tests
 win.panels.opt_ai_stems = "off"; win._apply_stem_options()
 e = win.engine; d1 = e.decks[1]
 win.load_track_to_deck(SONGS[0], 1)

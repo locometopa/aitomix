@@ -1591,6 +1591,13 @@ class AtomixMP3Window(QWidget):
             e.magic_sync(chan, align=True, start=True)
         elif action == "siren":
             (e.siren.press if pressed else e.siren.release)()
+        elif action.startswith("fxsound_"):
+            # a key per sound: picks that mode and plays it while held
+            if pressed:
+                e.siren.mode = action[8:]
+                e.siren.press()
+            else:
+                e.siren.release()
         elif action == "magic_bpm":
             e.magic_sync(chan, align=False)
         elif action == "sync":

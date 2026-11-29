@@ -111,3 +111,37 @@ d1.key_shift = 0; d2.key, d2.key_shift = "10A", 0
 win.execute_action("key_match", "left")
 ok(d1.key_shift == 2 and d1.effective_key() == "10A", f"'Igualar tono': {d1.key_shift:+d} semitones -> {d1.effective_key()}")
 win.execute_action("key_reset", "left"); ok(d1.key_shift == 0, "original key")
+
+# ---------- party sounds: air horn, laser, riser ----------
+from siren import DubSiren, burst_sec, zap_sec, build_sec, pitch_hz
+s_ = DubSiren()
+s_.mode = "horn"; s_.press()
+hx = np.concatenate([s_.render(512) for _ in range(int(3 * SR / 512))])[:, 0]
+env = np.sqrt(np.convolve(hx ** 2, np.ones(441) / 441, "valid"))
+period = burst_sec(s_.horn_rate)
+ok(env.max() > 0.2 and env.min() < 0.02 * env.max(), f"air horn: bursts with gaps (every {period:.2f} s)")
+s_.release()
+while s_.sounding:
+    s_.render(512)
+s_.mode = "laser"; s_.press()
+lx = np.concatenate([s_.render(512) for _ in range(int(0.2 * SR / 512))])
+z = int(zap_sec(s_.laser_depth) * SR)
+ok(f0(lx[200:1600], 100, 6000) > 2 * f0(lx[z - 1600:z - 200], 50, 6000), "laser: the zap dives in pitch")
+s_.release()
+while s_.sounding:
+    s_.render(512)
+s_.mode = "riser"; s_.press()
+early = np.concatenate([s_.render(512) for _ in range(16)])
+for _ in range(int(build_sec(s_.riser_rate) * SR / 512)):
+    s_.render(512)
+late = np.concatenate([s_.render(512) for _ in range(16)])
+rms_ = lambda x_: float(np.sqrt(np.mean(x_ ** 2)))
+ok(rms_(late) > 2 * rms_(early), f"riser: builds up while held ({rms_(early):.2f} -> {rms_(late):.2f})")
+s_.release()
+ok(all(getattr(s_, f"{m}_rate") != None for m in ("horn", "laser", "riser")) and s_.to_dict().get("horn_pitch") is not None,
+   "each sound keeps its own knob values (saved)")
+sir = e.siren
+win.execute_action("fxsound_horn", "default", True)
+ok(sir.mode == "horn" and sir.on, "shortcut 'Bocina de aire' plays it while held")
+win.execute_action("fxsound_horn", "default", False); ok(not sir.on, "…and stops on release")
+sir.mode = "rise"

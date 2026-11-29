@@ -550,8 +550,16 @@ class FxRack(QWidget):
 
 # ---------------------------------------------------------------- dub siren (Samples panel)
 SIREN_TEXT = {
-    "title": _t("SIRENA DUB", "DUB SIREN", "SIRÈNE DUB", "DUB-SIRENE"),
+    "title": _t("SIRENAS Y FX", "SIRENS & FX", "SIRÈNES & FX", "SIRENEN & FX"),
     "button": _t("SIRENA", "SIREN", "SIRÈNE", "SIRENE"),
+    "btn_horn": _t("BOCINA", "AIR HORN", "CORNE", "HUPE"), "btn_laser": _t("LÁSER", "LASER", "LASER", "LASER"),
+    "btn_riser": _t("RISER", "RISER", "RISER", "RISER"),
+    "horn": _t("BOCINA", "AIR HORN", "CORNE", "HUPE"), "laser": _t("LÁSER", "LASER", "LASER", "LASER"),
+    "riser": _t("RISER", "RISER", "RISER", "RISER"),
+    "bursts": _t("Ráfagas", "Bursts", "Rafales", "Stöße"), "note": _t("Nota", "Note", "Note", "Note"),
+    "drop": _t("Caída", "Drop", "Chute", "Fall"), "repeat": _t("Repetir", "Repeat", "Répét.", "Wiederh."),
+    "length": _t("Largo", "Length", "Durée", "Länge"), "build": _t("Duración", "Build", "Montée", "Aufbau"),
+    "top": _t("Final", "Top", "Final", "Ziel"), "noise": _t("Ruido", "Noise", "Bruit", "Rauschen"),
     "hold": _t("mantener", "hold", "maintenir", "halten"),
     "rate": _t("Veloc.", "Rate", "Vitesse", "Tempo"), "pitch": _t("Tono", "Pitch", "Ton", "Ton"),
     "depth": _t("Prof.", "Depth", "Prof.", "Tiefe"), "echo": _t("Eco", "Echo", "Écho", "Echo"),
@@ -569,10 +577,27 @@ SIREN_TEXT = {
               "Maintenez SIRÈNE ; au relâché, l'écho continue.", "SIRENE gedrückt halten; das Echo klingt nach."),
 }
 SIREN_KNOBS = (("rate", 0.45), ("pitch", 0.45), ("depth", 0.5), ("echo", 0.55), ("echo_time", 0.5), ("volume", 0.7))
+OWN_SOUND = ("raid", "horn", "laser", "riser")          # these have their own timbre: no wave selector
+
+
+KNOB_NAMES = {"raid": {"rate": "spinup", "depth": "swell"},
+              "horn": {"rate": "bursts", "pitch": "note", "depth": "drop"},
+              "laser": {"rate": "repeat", "depth": "length"},
+              "riser": {"rate": "build", "pitch": "top", "depth": "noise"}}
 
 
 def _siren_value_text(key, v, mode=""):
-    from siren import rate_hz, pitch_hz, echo_sec, spinup_sec
+    from siren import rate_hz, pitch_hz, echo_sec, spinup_sec, burst_sec, repeat_sec, zap_sec, build_sec
+    if mode == "horn" and key == "rate":
+        return f"{burst_sec(v):.2f} s"
+    if mode == "laser" and key == "rate":
+        return f"{repeat_sec(v):.2f} s"
+    if mode == "laser" and key == "depth":
+        return f"{zap_sec(v) * 1000:.0f} ms"
+    if mode == "riser" and key == "rate":
+        return f"{build_sec(v):.1f} s"
+    if mode in ("horn", "riser") and key == "depth":
+        return f"{int(round(v * 100))}%"
     if mode == "raid" and key == "rate":
         return f"{spinup_sec(v):.1f} s"
     if mode == "raid" and key == "depth":
@@ -651,7 +676,7 @@ class SirenWidget(QWidget):
         elif hit[0] == "sel":
             from siren import MODES, WAVES
             if hit[1] == "wave":
-                if self.siren.mode != "raid":
+                if self.siren.mode not in OWN_SOUND:
                     self.siren.wave = WAVES[(WAVES.index(self.siren.wave) + 1) % len(WAVES)]
             else:
                 self.siren.mode = MODES[(MODES.index(self.siren.mode) + 1) % len(MODES)]
@@ -733,7 +758,7 @@ class SirenWidget(QWidget):
             p.setFont(_font(th, 9, True))
             p.setPen(th.text)
             val = self.siren.wave if k == "wave" else self.siren.mode
-            if k == "wave" and self.siren.mode == "raid":
+            if k == "wave" and self.siren.mode in OWN_SOUND:
                 p.setPen(th.dim)              # the air-raid siren has its own sound
                 p.drawText(r, Qt.AlignmentFlag.AlignCenter, "—")
                 continue
@@ -757,16 +782,17 @@ class SirenWidget(QWidget):
             ink = QColor(self.accent)
         p.setFont(_font(th, 15, True))
         p.setPen(ink)
-        p.drawText(br.adjusted(0, -6, 0, -6), Qt.AlignmentFlag.AlignCenter, tr(SIREN_TEXT["button"], lang))
+        btn = SIREN_TEXT.get("btn_" + self.siren.mode, SIREN_TEXT["button"])
+        p.drawText(br.adjusted(0, -6, 0, -6), Qt.AlignmentFlag.AlignCenter, tr(btn, lang))
         p.setFont(_font(th, 8, True))
         p.drawText(br.adjusted(0, 18, 0, 0), Qt.AlignmentFlag.AlignCenter, tr(SIREN_TEXT["hold"], lang))
-        raid = self.siren.mode == "raid"
+        names = KNOB_NAMES.get(self.siren.mode, {})
         for key, c, rad, _rect in self.knob_geoms():
             v = getattr(self.siren, self.siren.knob_attr(key))
             khov = self._hover == ("knob", key) or (self._drag is not None and self._drag[0] == key)
             p.setFont(_font(th, 8, True))
             p.setPen(th.dim)
-            name = {"rate": "spinup", "depth": "swell"}.get(key, key) if raid else key
+            name = names.get(key, key)
             p.drawText(QRectF(c.x() - 30, c.y() - rad - 12, 60, 10), Qt.AlignmentFlag.AlignCenter, tr(SIREN_TEXT[name], lang))
             paint_knob(p, th, c, rad, v, self.accent, True, khov)
             p.setFont(_font(th, 8))

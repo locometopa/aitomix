@@ -105,6 +105,7 @@ sys.modules["stems_demucs"] = fake
 stems_mod.StemManager.DEFAULT_USE_PROCESS = False   # the fake lives in this process
 
 win = main.AtomixMP3Window(ASSETS); win.show()
+win.panels.opt_quantize = False; win._apply_stem_options()  # exact positions here; quantize has its own tests
 win.stems.cache = stems_mod.StemCache(tempfile.mkdtemp(prefix="aitomix_stemcache_"))
 d1 = win.engine.decks[1]
 win.load_track_to_deck(SONGS[0], 1)
