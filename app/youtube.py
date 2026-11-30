@@ -1,5 +1,6 @@
 """Online track sources (YouTube, SoundCloud): search, and load a song's audio into
-memory (nothing is written to disk). Disabled by default (Opciones -> Música online).
+memory, with a disk cache so the same song reloads instantly next time (no yt-dlp, no
+re-download) — see CACHE_MAX_BYTES / clear_cache(). Disabled by default (Opciones -> Música online).
 SoundCloud songs come as HLS (an init block + ~10 s segments), fetched in parallel and
 joined in memory; 30-second previews (paid Go+ songs) are left out.
 
@@ -134,6 +135,99 @@ class MemoryStore:
 STORE = MemoryStore()
 for _src in SOURCES:
     register_stream_source(_src, lambda path: STORE.get(store_key(path)))
+
+
+# ---------- Disk cache: keep downloaded audio across sessions (instant reload, no re-download) ----------
+CACHE_MAX_BYTES = 2 << 30            # 2 GB of cached online audio before the oldest is dropped
+cache_enabled = True                # Opciones can turn this off
+
+
+def _cache_dir() -> str:
+    d = os.path.join(user_data_dir(), "online-cache")
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def _cache_name(key: str) -> str:
+    return re.sub(r"[^A-Za-z0-9._-]", "_", key)
+
+
+def _cache_paths(key: str) -> tuple[str, str]:
+    base = os.path.join(_cache_dir(), _cache_name(key))
+    return base + ".aud", base + ".json"
+
+
+def _cache_load(key: str):
+    """(data, meta) from disk, or None. Touches the file so the LRU keeps the ones we use."""
+    if not cache_enabled:
+        return None
+    aud, js = _cache_paths(key)
+    try:
+        if not (os.path.isfile(aud) and os.path.isfile(js)):
+            return None
+        with open(js, encoding="utf-8") as f:
+            meta = json.load(f)
+        with open(aud, "rb") as f:
+            data = f.read()
+        now = time.time()
+        os.utime(aud, (now, now))
+        return data, meta
+    except (OSError, ValueError):
+        return None
+
+
+def _cache_store(key: str, data: bytes, meta: dict):
+    if not cache_enabled or not data:
+        return
+    aud, js = _cache_paths(key)
+    try:
+        with open(aud + ".tmp", "wb") as f:
+            f.write(data)
+        os.replace(aud + ".tmp", aud)
+        with open(js + ".tmp", "w", encoding="utf-8") as f:
+            json.dump(meta, f, ensure_ascii=False)
+        os.replace(js + ".tmp", js)
+        _cache_prune()
+    except OSError:
+        pass
+
+
+def _cache_prune():
+    try:
+        paths = [os.path.join(_cache_dir(), n) for n in os.listdir(_cache_dir()) if n.endswith(".aud")]
+        entries = [(os.path.getmtime(p), os.path.getsize(p), p) for p in paths]
+    except OSError:
+        return
+    total = sum(e[1] for e in entries)
+    for mtime, size, p in sorted(entries):              # oldest first
+        if total <= CACHE_MAX_BYTES:
+            break
+        for q in (p, p[:-4] + ".json"):
+            try:
+                os.remove(q)
+            except OSError:
+                pass
+        total -= size
+
+
+def cache_size_bytes() -> int:
+    try:
+        return sum(os.path.getsize(os.path.join(_cache_dir(), n))
+                   for n in os.listdir(_cache_dir()) if n.endswith(".aud"))
+    except OSError:
+        return 0
+
+
+def clear_cache():
+    try:
+        for n in os.listdir(_cache_dir()):
+            if n.endswith((".aud", ".json")):
+                try:
+                    os.remove(os.path.join(_cache_dir(), n))
+                except OSError:
+                    pass
+    except OSError:
+        pass
 
 
 # ---------- yt-dlp (bundled, or a newer copy in the user folder) ----------
@@ -385,6 +479,12 @@ def fetch_soundcloud(track_id: str, progress=None, cancel: threading.Event | Non
     item = STORE.get(key)
     if item is not None:
         return item[1]
+    cached = _cache_load(key)
+    if cached is not None:
+        STORE.put(key, cached[0], cached[1])
+        if progress:
+            progress(1.0)
+        return cached[1]
 
     def info():
         yt = _ytdlp()
@@ -414,6 +514,7 @@ def fetch_soundcloud(track_id: str, progress=None, cancel: threading.Event | Non
     title, author = split_title(inf.get("title", ""), inf.get("uploader") or "")
     meta = {"title": title, "author": author, "id": track_id, "duration": inf.get("duration")}
     STORE.put(key, data, meta)
+    _cache_store(key, data, meta)                # keep it for next time
     return meta
 
 
@@ -434,6 +535,13 @@ def fetch(vid: str, progress=None, cancel: threading.Event | None = None) -> dic
                 if any(k in msg for k in ("private", "unavailable", "removed", "age", "sign in", "copyright", "members")):
                     raise YouTubeError("unavailable", str(e)) from e
                 raise
+
+    cached = _cache_load(vid)
+    if cached is not None:                       # on disk from a previous session: no yt-dlp, no download
+        STORE.put(vid, cached[0], cached[1])
+        if progress:
+            progress(1.0)
+        return cached[1]
 
     inf = _with_update_retry(info)
     url, headers = inf["url"], dict(inf.get("http_headers") or {})
@@ -472,7 +580,9 @@ def fetch(vid: str, progress=None, cancel: threading.Event | None = None) -> dic
     if inf.get("track") and inf.get("artist"):
         title, author = inf["track"], inf["artist"]
     meta = {"title": title, "author": author, "id": vid, "duration": inf.get("duration")}
-    STORE.put(vid, bytes(buf), meta)
+    data = bytes(buf)
+    STORE.put(vid, data, meta)
+    _cache_store(vid, data, meta)                # keep it for next time
     return meta
 
 

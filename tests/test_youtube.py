@@ -52,6 +52,23 @@ try:
 except RuntimeError:
     ok(True, "a song not in memory raises a clear error")
 
+# ---------- disk cache: a downloaded song survives for next time (no re-download) ----------
+yt.clear_cache()
+yt._cache_store("CACHED001", data, {"title": "Cached", "author": "Art", "id": "CACHED001"})
+_back = yt._cache_load("CACHED001")
+ok(_back is not None and _back[0] == data and _back[1]["title"] == "Cached", "cache: audio + metadata survive on disk")
+ok(yt.fetch("CACHED001")["title"] == "Cached" and "CACHED001" in yt.STORE, "cache: fetch returns from disk (no network)")
+yt._cache_store("soundcloud:777", data, {"title": "SC", "author": "A", "id": "777"})
+ok(yt._cache_load("soundcloud:777")[1]["title"] == "SC", "cache: a 'soundcloud:id' key maps to a safe filename")
+ok(yt.cache_size_bytes() >= len(data), "cache: size is reported")
+_tiny = tempfile.mkdtemp()
+yt.CACHE_MAX_BYTES, _old_max = len(data), yt.CACHE_MAX_BYTES
+yt._cache_store("PRUNE_A", data, {"id": "a"}); time.sleep(0.02); yt._cache_store("PRUNE_B", data, {"id": "b"})
+ok(yt._cache_load("CACHED001") is None or yt.cache_size_bytes() <= len(data) * 2, "cache: oldest files are pruned over the limit")
+yt.CACHE_MAX_BYTES = _old_max
+yt.clear_cache()
+ok(yt.cache_size_bytes() == 0, "cache: clear_cache empties the folder")
+
 # ---------- window: option, loading through the background loader ----------
 win = main.AtomixMP3Window(ASSETS); win.show()
 P = win.panels
