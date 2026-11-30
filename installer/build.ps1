@@ -96,10 +96,12 @@ VSVersionInfo(
 # --- bundle ------------------------------------------------------------------
 # --clean forces a full rebuild (safest, slowest). -Fast reuses the cache for quick iteration.
 Step ("PyInstaller" + $(if ($Fast) { " (fast, incremental)" } else { "" }))
-$clean = if ($Fast) { @() } else { @("--clean") }
-& $Py -m PyInstaller --noconfirm @clean --log-level WARN `
-    --distpath (Join-Path $Root "dist") --workpath (Join-Path $BuildDir "pyinstaller") `
-    (Join-Path $PSScriptRoot "aitomix.spec")
+$pyiArgs = @("-m", "PyInstaller", "--noconfirm", "--log-level", "WARN",
+             "--distpath", (Join-Path $Root "dist"),
+             "--workpath", (Join-Path $BuildDir "pyinstaller"))
+if (-not $Fast) { $pyiArgs += "--clean" }
+$pyiArgs += (Join-Path $PSScriptRoot "aitomix.spec")
+& $Py @pyiArgs
 if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed" }
 $Bundle = Join-Path $Root "dist\AITOMIX"
 
