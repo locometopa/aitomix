@@ -336,6 +336,11 @@ partir grabación, paneles y más.
 
 ## 22. Novedades por versión
 
+### 1.0.13
+- **La ventana se ajusta a la pantalla**: en pantallas pequeñas o de poca resolución la skin
+  más grande ya no se sale por abajo; AITOMIX reduce toda la interfaz para que quepa.
+- **Opciones reordenadas** en tres columnas más compactas, que caben sin recortarse.
+
 ### 1.0.12
 - **Quantize**: hot cues, cue y loops caen en el beat; los saltos conservan la fase.
 - **Rejilla editable**: clic derecho en la onda o Ctrl + arrastrar; BPM ±0,05, ×2, ÷2.
