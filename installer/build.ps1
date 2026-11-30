@@ -1,18 +1,29 @@
 ﻿<#
 .SYNOPSIS
-  Builds AITOMIX: PyInstaller bundle -> self-test -> Inno Setup installer -> SHA-256.
+  Builds AITOMIX: PyInstaller bundle -> self-test -> Inno Setup installer (or portable .zip) -> SHA-256.
 
 .DESCRIPTION
   The version comes from app\version.py (__version__). Output:
-    dist\installer\AITOMIX-Setup-<version>.exe
-    dist\installer\AITOMIX-Setup-<version>.exe.sha256
+    dist\installer\AITOMIX-Setup-<version>.exe       (default)
+    dist\installer\AITOMIX-<version>-portable.zip     (-Portable: no Inno Setup, unzip and run)
+    + a .sha256 next to it.
   Normally run through compilar.bat, which asks for the version first.
+
+  Switches:
+    -Portable     package the bundle as a .zip instead of an Inno Setup installer (faster, no
+                  Inno Setup needed, no admin to run: unzip and launch AITOMIX.exe).
+    -Fast         skip PyInstaller's --clean (reuses the previous build: much faster when you
+                  rebuild often; use a full build for a release).
+    -SkipSelfTest skip launching the frozen app to smoke-test it.
 
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File installer\build.ps1
+  powershell -ExecutionPolicy Bypass -File installer\build.ps1 -Portable -Fast
 #>
 param(
-    [switch]$SkipSelfTest
+    [switch]$SkipSelfTest,
+    [switch]$Portable,
+    [switch]$Fast
 )
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $PSScriptRoot
@@ -52,7 +63,7 @@ $Iscc = @(
     "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
     "$env:ProgramFiles\Inno Setup 6\ISCC.exe"
 ) | Where-Object { Test-Path $_ } | Select-Object -First 1
-if (-not $Iscc) { throw "Inno Setup 6 not found: winget install JRSoftware.InnoSetup" }
+if (-not $Iscc -and -not $Portable) { throw "Inno Setup 6 not found: winget install JRSoftware.InnoSetup (or use -Portable for a .zip)" }
 # AI stems model: neither in git nor in the installer (174 MB). The app downloads it on first
 # use from the GitHub release "models-v1" (see MODEL_URL in app\stems.py).
 # (find_spec prints nothing: PowerShell 5.1 turns a native command's stderr into an error)
@@ -83,8 +94,10 @@ VSVersionInfo(
 "@ | Set-Content -Encoding UTF8 (Join-Path $BuildDir "version_info.txt")
 
 # --- bundle ------------------------------------------------------------------
-Step "PyInstaller"
-& $Py -m PyInstaller --noconfirm --clean --log-level WARN `
+# --clean forces a full rebuild (safest, slowest). -Fast reuses the cache for quick iteration.
+Step ("PyInstaller" + $(if ($Fast) { " (fast, incremental)" } else { "" }))
+$clean = if ($Fast) { @() } else { @("--clean") }
+& $Py -m PyInstaller --noconfirm @clean --log-level WARN `
     --distpath (Join-Path $Root "dist") --workpath (Join-Path $BuildDir "pyinstaller") `
     (Join-Path $PSScriptRoot "aitomix.spec")
 if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed" }
@@ -100,15 +113,25 @@ if (-not $SkipSelfTest) {
     if ($p.ExitCode -ne 0) { throw "Self-test failed (exit $($p.ExitCode))" }
 }
 
-# --- installer ---------------------------------------------------------------
-Step "Inno Setup"
+# --- package: portable .zip or Inno Setup installer --------------------------
 $OutDir = Join-Path $Root "dist\installer"
 New-Item -ItemType Directory -Force $OutDir | Out-Null
-& $Iscc /Q "/DMyAppVersion=$Version" "/DSourceDir=$Bundle" "/DOutputDir=$OutDir" (Join-Path $PSScriptRoot "aitomix.iss")
-if ($LASTEXITCODE -ne 0) { throw "ISCC failed" }
-$Setup = Join-Path $OutDir "AITOMIX-Setup-$Version.exe"
+if ($Portable) {
+    Step "Portable zip"
+    $Setup = Join-Path $OutDir "AITOMIX-$Version-portable.zip"
+    Remove-Item $Setup -ErrorAction SilentlyContinue
+    # Compress the whole bundle folder so it unzips to AITOMIX\AITOMIX.exe
+    Compress-Archive -Path $Bundle -DestinationPath $Setup -CompressionLevel Optimal
+    $Name = "AITOMIX-$Version-portable.zip"
+} else {
+    Step "Inno Setup"
+    & $Iscc /Q "/DMyAppVersion=$Version" "/DSourceDir=$Bundle" "/DOutputDir=$OutDir" (Join-Path $PSScriptRoot "aitomix.iss")
+    if ($LASTEXITCODE -ne 0) { throw "ISCC failed" }
+    $Setup = Join-Path $OutDir "AITOMIX-Setup-$Version.exe"
+    $Name = "AITOMIX-Setup-$Version.exe"
+}
 $hash = (Get-FileHash -Algorithm SHA256 $Setup).Hash.ToLower()
-"$hash  AITOMIX-Setup-$Version.exe" | Set-Content -Encoding ASCII "$Setup.sha256"
+"$hash  $Name" | Set-Content -Encoding ASCII "$Setup.sha256"
 $mb = [math]::Round((Get-Item $Setup).Length / 1MB, 1)
 Step "Done: $Setup ($mb MB)"
 Write-Host "    SHA-256 $hash"
