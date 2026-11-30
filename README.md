@@ -90,6 +90,15 @@ Se abre dentro del programa en **Opciones → Manual...** (va incluido en el ins
 **Cada función nueva se documenta ahí en el mismo cambio**; las pruebas comprueban que cada
 opción esté explicada y que haya una entrada para la versión actual.
 
+## Novedades de la 1.0.15
+
+- **Arranque sin canciones**: los platos empiezan vacíos; se quitó la precarga de las dos
+  canciones de ejemplo (la app real ya no las carga; las pruebas y el self-test sí, en offscreen).
+- **Caché de YouTube/SoundCloud en disco**: lo descargado se guarda en `%APPDATA%\AITOMIX\online-cache`
+  (hasta 2 GB, LRU), así que recargar una canción es instantáneo y no la vuelve a bajar.
+- **Compilación más flexible**: `build.ps1 -Portable` (ZIP sin Inno Setup) y `-Fast` (incremental);
+  para iterar, `run_aitomix.bat` ejecuta sin compilar. Ver *Generar el instalador*.
+
 ## Novedades de la 1.0.14
 
 - **Sugerir la siguiente canción**: el botón *Sugerir* en Buscar propone, de la biblioteca,
@@ -144,10 +153,11 @@ opción esté explicada y que haya una entrada para la versión actual.
 
 Desactivado por defecto: Opciones → *YouTube: Activo*. En la pestaña Buscar aparecen los
 botones *Mi música / YouTube*; en YouTube se escribe y se pulsa Enter. Doble clic, clic
-derecho → plato A/B, o arrastrar un resultado a un plato lo carga: el audio se baja a la
-memoria (unos segundos) y no se escribe ningún archivo; los stems de esas canciones tampoco
-se guardan en la caché. Las últimas canciones (hasta 250 MB) quedan en memoria mientras la
-app está abierta.
+derecho → plato A/B, o arrastrar un resultado a un plato lo carga: el audio se baja una vez
+(unos segundos) y queda en una **caché en disco** (`%APPDATA%\AITOMIX\online-cache`, hasta 2 GB
+LRU; `youtube.clear_cache()` la vacía), así que volver a pedir esa canción carga al instante y sin
+volver a descargar, incluso tras reiniciar o sin conexión. Las últimas canciones también quedan en
+memoria (hasta 250 MB) mientras la app está abierta. Los stems de canciones online no se cachean.
 
 Usa [yt-dlp](https://github.com/yt-dlp/yt-dlp). YouTube cambia a menudo; cuando una búsqueda
 falla, la app baja la última versión de yt-dlp de PyPI (comprobando su SHA-256) a
@@ -232,6 +242,24 @@ Para instalar o actualizar, ejecuta el `.exe` generado: una versión nueva se in
 de la anterior y conserva los ajustes. Es por usuario (no pide administrador). Opciones en
 línea de comandos: `/VERYSILENT` (sin ventanas), `/NOLAUNCH` (no abrir la app tras una
 instalación silenciosa), `/DIR="C:\ruta"`.
+
+### Compilar más rápido / alternativas
+
+La compilación tarda porque *congela* todo Python con PyInstaller y luego construye el instalador.
+Para el día a día no hace falta compilar:
+
+- **Probar un cambio**: ejecuta la app desde el código con **`run_aitomix.bat`** (o
+  `python app\main.py`). No compila nada: es instantáneo. Compila el instalador solo para publicar.
+- **ZIP portable** (sin Inno Setup): `build.ps1 -Portable` genera
+  `dist\installer\AITOMIX-<versión>-portable.zip`. Se descomprime y se ejecuta `AITOMIX.exe`
+  directamente (sin instalar, sin administrador). Es más rápido de generar que el instalador.
+- **Compilación incremental**: `build.ps1 -Fast` reutiliza la compilación anterior en vez de
+  rehacerla desde cero (mucho más rápido al compilar a menudo). Usa una compilación completa (sin
+  `-Fast`) para una publicación.
+- **`vigilar.bat`** compila en cada guardado: úsalo solo cuando de verdad quieras el instalador; si
+  estás iterando, mejor `run_aitomix.bat`.
+
+Ejemplo: `powershell -ExecutionPolicy Bypass -File installer\build.ps1 -Portable -Fast`
 
 ## Control de versiones
 

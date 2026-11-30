@@ -206,7 +206,10 @@ doble clic = valor inicial. Teclas **Q / W / E** = encender/apagar los efectos 1
 
 - Opciones → *YouTube: Activo*. En **Buscar** aparecen *Mi música / YouTube / SoundCloud*.
 - Escribe y pulsa **Enter**. Doble clic, clic derecho → plato A/B, o arrastra el resultado a un plato.
-- El audio se carga en memoria (unos segundos) y no se guarda ningún archivo.
+- El audio se baja una vez (unos segundos) y **se guarda en una caché en disco**
+  (`%APPDATA%\AITOMIX\online-cache`, hasta 2 GB, las más antiguas se van borrando solas): la
+  próxima vez que pidas esa canción, incluso tras reiniciar o sin conexión, **carga al instante**
+  y sin volver a descargar.
 - En SoundCloud se descartan los avances de 30 s de las canciones de pago.
 - Si una búsqueda falla, AITOMIX se actualiza solo la herramienta de descarga (yt-dlp).
 - Es para uso personal: sacar el audio de YouTube va contra sus condiciones.
@@ -353,6 +356,12 @@ Quantize, toda la rejilla y el tono, pads y modos de pad, filtro, stems, sirenas
 partir grabación, paneles y más.
 
 ## 22. Novedades por versión
+
+### 1.0.15
+- **Arranque sin canciones**: los platos empiezan vacíos (se quitaron las dos canciones de
+  ejemplo que se cargaban solas).
+- **YouTube/SoundCloud más rápido**: lo descargado se guarda en una caché en disco, así que
+  volver a cargar una canción es instantáneo y no la vuelve a bajar.
 
 ### 1.0.14
 - **Sugerir la siguiente canción**: el botón *Sugerir* en Buscar propone canciones de tu
