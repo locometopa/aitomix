@@ -2949,7 +2949,7 @@ class AtomixBrowserPanels(QStackedWidget):
     def _build_config_panel(self):
         w = QWidget()
         outer = QVBoxLayout(w)
-        outer.setContentsMargins(68, 22, 16, 4)
+        outer.setContentsMargins(68, 8, 16, 4)
         outer.setSpacing(0)
 
         cols = QHBoxLayout()
@@ -2966,21 +2966,8 @@ class AtomixBrowserPanels(QStackedWidget):
             ("pitch_range", "PitchRange", "Rango del Pitch ",
              lambda: ("_8to8", ": -08% a +08%") if e.pitch_range < 0.2 else ("_34to34", ": -34% a +34%"), self._cyc_pitch, "PitchRange"),
             ("crossfader", "Crossfader", "Crossfader ", lambda: (e.crossfader_mode, ""), self._cyc_xf, "Crossfader"),
-            ("eq", "Equalizer", "Ecualizador ", onoff(lambda: e.eq_enabled), self._cyc_eq, "Equalizer"),
-            ("security", "Security", "Seguridad ", lambda: (self.opt_security, ""), self._cyc_security, "Security"),
-            ("charts", "Charts", "Charts ", onoff(lambda: self.opt_charts), self._cyc_charts, "Charts"),
-            ("tooltips", "ToolTip", "Info-Burbujas ", onoff(lambda: self.opt_tooltips), self._cyc_tooltips, "ToolTip"),
-            ("multi", "MultiInstance", "Multi Instancia ", onoff(lambda: self.opt_multi_instance), self._cyc_multi, "MultiInstance"),
-            ("requests", None, "Peticiones por móvil ", lambda: (None, ": " + extra_string(
-                self.lang, "StemsGpu" if self.opt_requests else "StemsOff")), self._cyc_requests, None),
             ("quantize", None, "Quantize ", lambda: (None, ": " + extra_string(
                 self.lang, "StemsGpu" if self.opt_quantize else "StemsOff")), self._cyc_quantize, None),
-            ("eq_mode", None, "Modo EQ ", lambda: (None, ": " + extra_string(
-                self.lang, "EqModeStems" if self.opt_eq_mode == "stems" else "EqModeNormal")), self._cyc_eq_mode, None),
-            ("youtube", None, "YouTube ", lambda: (None, ": " + extra_string(
-                self.lang, "StemsGpu" if self.opt_youtube else "StemsOff")), self._cyc_youtube, None),
-        ]
-        col2 = [
             ("auto_bpm", "AutoPitch", "Auto BPM ", onoff(lambda: e.auto_bpm), self._cyc_autobpm, "AutoPitch"),
             ("auto_sync", "AutoSync", "Auto Sincronización ", onoff(lambda: e.auto_sync), self._cyc_autosync, "AutoBeat"),
             ("auto_gain", "AutoLevel", "Auto Ganancia ", onoff(lambda: e.auto_gain), self._cyc_autogain, "AutoLevel"),
@@ -2988,6 +2975,14 @@ class AtomixBrowserPanels(QStackedWidget):
             ("mix_start", "MixStart", "Inicio del AutoMix ", lambda: (self.opt_mix_start, ""), self._cyc_mixstart, "MixStart"),
             ("mix_end", "MixEnd", "Fin del AutoMix ", lambda: (self.opt_mix_end, ""), self._cyc_mixend, "MixEnd"),
             ("mix_len", "MixLength", "Duración del Mix ", self._mixlen_key, self._cyc_mixlen, "MixLength"),
+        ]
+        col2 = [
+            ("eq", "Equalizer", "Ecualizador ", onoff(lambda: e.eq_enabled), self._cyc_eq, "Equalizer"),
+            ("eq_mode", None, "Modo EQ ", lambda: (None, ": " + extra_string(
+                self.lang, "EqModeStems" if self.opt_eq_mode == "stems" else "EqModeNormal")), self._cyc_eq_mode, None),
+            ("ai_stems", None, "Stems IA ", lambda: (None, ": " + extra_string(
+                self.lang, {"gpu": "StemsGpu", "cpu": "StemsCpu"}.get(self.opt_ai_stems, "StemsOff"))
+                + self._ai_device_suffix()), self._cyc_ai_stems, None),
             ("am_stems", None, "AutoMix con stems ", lambda: (None, ": " + extra_string(
                 self.lang, "StemsGpu" if e.automix_stems else "StemsOff")), self._cyc_am_stems, None),
             ("waveform", None, "Ondas ", lambda: (None, ": " + extra_string(
@@ -2998,11 +2993,16 @@ class AtomixBrowserPanels(QStackedWidget):
             ("wave_shape", None, "Forma de la onda ", lambda: (None, ": " + extra_string(
                 self.lang, {"bars": "WaveBars", "outline": "WaveOutline", "halves": "WaveHalves"}.get(
                     self.opt_wave_shape, "WaveFilled"))), self._cyc_wave_shape, None),
-            ("ai_stems", None, "Stems IA ", lambda: (None, ": " + extra_string(
-                self.lang, {"gpu": "StemsGpu", "cpu": "StemsCpu"}.get(self.opt_ai_stems, "StemsOff"))
-                + self._ai_device_suffix()), self._cyc_ai_stems, None),
+            ("charts", "Charts", "Charts ", onoff(lambda: self.opt_charts), self._cyc_charts, "Charts"),
+            ("tooltips", "ToolTip", "Info-Burbujas ", onoff(lambda: self.opt_tooltips), self._cyc_tooltips, "ToolTip"),
+            ("security", "Security", "Seguridad ", lambda: (self.opt_security, ""), self._cyc_security, "Security"),
+            ("multi", "MultiInstance", "Multi Instancia ", onoff(lambda: self.opt_multi_instance), self._cyc_multi, "MultiInstance"),
         ]
         col3 = [
+            ("requests", None, "Peticiones por móvil ", lambda: (None, ": " + extra_string(
+                self.lang, "StemsGpu" if self.opt_requests else "StemsOff")), self._cyc_requests, None),
+            ("youtube", None, "YouTube ", lambda: (None, ": " + extra_string(
+                self.lang, "StemsGpu" if self.opt_youtube else "StemsOff")), self._cyc_youtube, None),
             ("sound", "SoundConfig", "Configuración del Sonido...", None, self._open_sound_dialog, "SoundCard"),
             ("skin", "Skins", "Cambiar Skin...", None, self._open_skin_dialog, "Skin"),
             ("visuals", "Visuals", "Seleccionar Plugin Visual...", None, self._open_visuals_dialog, "Visuals"),
@@ -3011,7 +3011,6 @@ class AtomixBrowserPanels(QStackedWidget):
             ("backup", None, "Copia de seguridad...", None, self._open_backup_dialog, None),
             ("manual", None, "Manual...", None, self._open_manual, None),
             ("history", "History", "Historial...", None, self._save_history_dialog, "History"),
-            ("website", "WebSite", "Página Web...", None, lambda: webbrowser.open("https://www.virtualdj.com"), "WebSite"),
             ("language", None, "Language", lambda: (None, f": {self.lang.lang_name}"), self._cyc_language, None),
             *([("updates", None, "Updates...", None, self.check_updates_requested.emit, None)] if UPDATE_REPO else []),
         ]
@@ -3019,9 +3018,9 @@ class AtomixBrowserPanels(QStackedWidget):
         self._opt_rows: dict[str, ClickableOptionRow] = {}
         self._opt_defs: dict[str, tuple] = {}
         self._opt_columns: list[list[str]] = []
-        for items, top_pad in [(col1, 0), (col2, 16), (col3, 22)]:
+        for items, top_pad in [(col1, 0), (col2, 0), (col3, 0)]:
             v = QVBoxLayout()
-            v.setSpacing(4)
+            v.setSpacing(2)
             if top_pad:
                 v.addSpacing(top_pad)
             keys = []

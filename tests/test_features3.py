@@ -282,7 +282,7 @@ ok(os.path.isfile(_mp), "docs/MANUAL.md is where the app looks for it")
 _mt = open(_mp, encoding="utf-8").read()
 ok(f"### {_ver}" in _mt, f"the manual has a 'novedades' entry for this version ({_ver})")
 _missing = [d[1].strip().rstrip(".").strip() for k, d in P._opt_defs.items()
-            if k not in ("website", "updates") and d[1].strip().rstrip(".").strip() not in _mt]
+            if k not in ("updates",) and d[1].strip().rstrip(".").strip() not in _mt]
 ok(not _missing, f"every option is explained in the manual (missing: {_missing})")
 ok("manual" in P._opt_rows, "Opciones has a Manual... row")
 P._open_manual(); app.processEvents()

@@ -1891,12 +1891,48 @@ def _set_app_icon(app):
         app.setWindowIcon(QIcon(ico))
 
 
+def _fit_to_screen():
+    """The skins are fixed-size bitmaps (up to 1000x732): on a small / low-resolution screen the
+    window would be cut off at the bottom. Scale the whole UI down (before QApplication exists)
+    so the biggest skin fits the screen's work area. Windows only; a user-set QT_SCALE_FACTOR wins."""
+    if sys.platform != "win32" or os.environ.get("QT_SCALE_FACTOR"):
+        return
+    try:
+        import ctypes
+        from ctypes import wintypes
+        user32 = ctypes.windll.user32
+        rc = wintypes.RECT()
+        if not user32.SystemParametersInfoW(0x0030, 0, ctypes.byref(rc), 0):   # SPI_GETWORKAREA
+            return
+        try:
+            scale = max(1.0, user32.GetDpiForSystem() / 96.0)   # 96 when the process is DPI-unaware
+        except (AttributeError, OSError):
+            scale = 1.0
+        avail_w = (rc.right - rc.left) / scale - 16             # window borders
+        avail_h = (rc.bottom - rc.top) / scale - 40             # title bar + borders
+        sw = sh = 0
+        skins = os.path.join(assets_dir(), "Skins")
+        for name in os.listdir(skins):
+            if name.lower().endswith(".xml"):
+                with open(os.path.join(skins, name), encoding="utf-8", errors="ignore") as f:
+                    m = re.search(r'<AtomixSkin[^>]*\bwidth="(\d+)"[^>]*\bheight="(\d+)"', f.read(600))
+                if m:
+                    sw, sh = max(sw, int(m.group(1))), max(sh, int(m.group(2)))
+        if sw and sh:
+            f = min(1.0, avail_w / sw, avail_h / sh)
+            if f < 0.99:
+                os.environ["QT_SCALE_FACTOR"] = f"{max(f, 0.5):.3f}"
+    except Exception:
+        pass
+
+
 def main():
     if "--selftest" in sys.argv:
         os.environ["QT_QPA_PLATFORM"] = "offscreen"
         app = QApplication(sys.argv)
         _set_app_icon(app)
         sys.exit(_selftest(app))
+    _fit_to_screen()
     app = QApplication(sys.argv)
     _set_app_icon(app)
     if _another_instance_running():

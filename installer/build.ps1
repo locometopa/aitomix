@@ -25,7 +25,15 @@ function Step($msg) { Write-Host "==> $msg" -ForegroundColor Cyan }
 $Py = Join-Path $Root ".venv-build\Scripts\python.exe"
 if (-not (Test-Path $Py)) {
     Step "Creating build virtualenv (.venv-build)"
-    & python -m venv (Join-Path $Root ".venv-build")
+    # onnxruntime-directml has no wheels for the newest Python (3.15 fails), so pick a supported one.
+    $Launcher = $null
+    foreach ($v in "3.13", "3.12", "3.14", "3.11") {
+        & py "-$v" -c "import sys" 2>$null
+        if ($LASTEXITCODE -eq 0) { $Launcher = $v; break }
+    }
+    if (-not $Launcher) { throw "Need Python 3.11-3.14 (3.15 is not supported by onnxruntime-directml). Install 3.13 from python.org." }
+    Step "Using Python $Launcher"
+    & py "-$Launcher" -m venv (Join-Path $Root ".venv-build")
     & $Py -m pip install -q --upgrade pip
     & $Py -m pip install -q -r (Join-Path $PSScriptRoot "requirements-build.txt")  # pinned, reproducible builds
     if ($LASTEXITCODE -ne 0) { throw "pip install failed" }
