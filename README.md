@@ -90,6 +90,19 @@ Se abre dentro del programa en **Opciones → Manual...** (va incluido en el ins
 **Cada función nueva se documenta ahí en el mismo cambio**; las pruebas comprueban que cada
 opción esté explicada y que haya una entrada para la versión actual.
 
+## Novedades de la 1.0.14
+
+- **Sugerir la siguiente canción**: el botón *Sugerir* en Buscar propone, de la biblioteca,
+  las canciones que mejor combinan con la que suena (tono compatible y BPM cercano, contando
+  la mitad y el doble). Aprovecha el análisis de tono y BPM ya existente.
+- **Beat Jump** (`,` `.` y `Ctrl+,` `Ctrl+.`): salta 1 o 4 beats sin perder el compás; mueve el
+  loop si hay uno puesto.
+- **Modo Slip** (tecla **Y**): haz un loop o un scratch y, al soltar, la canción vuelve a donde iría.
+- **Micrófono con talkover** (Opciones → *Micrófono*, tecla **G**): baja la música mientras hablas
+  (*Talkover*) o suma la voz sin bajarla (*Mezcla*); la tarjeta se elige en Configuración del Sonido.
+  La voz se graba y se emite igual que la música.
+- **La ventana se ajusta a pantallas pequeñas** y las Opciones van en tres columnas compactas (1.0.13).
+
 ## Novedades de la 1.0.12
 
 - **Quantize** (Opciones): hot cues, cue y loops caen en el beat; saltar a un hot cue sonando conserva la fase.
