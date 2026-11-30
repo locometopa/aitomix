@@ -358,6 +358,16 @@ def list_output_devices(with_channels: bool = False) -> list[tuple]:
     return out
 
 
+def list_input_devices() -> list[tuple]:
+    """(device index, 'Name (Host API)') for every input-capable device (microphones)."""
+    hostapis = sd.query_hostapis()
+    out = []
+    for i, d in enumerate(sd.query_devices()):
+        if d["max_input_channels"] >= 1:
+            out.append((i, f"{d['name']} ({hostapis[d['hostapi']]['name']})"))
+    return out
+
+
 def default_output_device() -> int | None:
     """Prefer the WASAPI default output (lowest shared-mode latency on Windows)."""
     for h in sd.query_hostapis():
@@ -1324,6 +1334,17 @@ class AudioEngine(QObject):
         self._tone: dict[str, int] = {}  # route -> frames of test tone left
         self._tone_phase = 0.0
 
+        # Microphone / talkover: an input stream mixed into the master; with talkover on, the
+        # music ducks while you speak. The mic itself is never ducked, and is recorded/broadcast.
+        self.mic_enabled = False
+        self.mic_device: int | None = None
+        self.mic_gain = 1.0
+        self.talkover = True
+        self.talkover_depth = 0.7        # how far the music drops under the voice (0..1)
+        self._mic_stream = None
+        self._mic_ring = _Ring(SAMPLE_RATE, max_fill=BLOCK_FRAMES * 4)
+        self._mic_env = 0.0              # smoothed voice loudness driving the ducking
+
     # ---------- configuration ----------
     VALID_CONFIGS = {
         ("1card", "master"), ("1card", "headphones"), ("1card", "mixer"),
@@ -1675,6 +1696,66 @@ class AudioEngine(QObject):
         else:  # Smooth (equal-power)
             return math.cos(x * math.pi * 0.5), math.sin(x * math.pi * 0.5)
 
+    # ---------- Microphone / talkover ----------
+    def start_mic(self):
+        self.stop_mic()
+        if not self.mic_enabled:
+            return
+        try:
+            self._mic_ring.clear()
+            self._mic_env = 0.0
+            self._mic_stream = sd.InputStream(
+                samplerate=SAMPLE_RATE, channels=1, dtype="float32",
+                blocksize=self.block_frames, device=self.mic_device, callback=self._mic_callback)
+            self._mic_stream.start()
+        except Exception as ex:                       # no mic, busy, or wrong device
+            self.last_error = f"Micrófono: {ex}"
+            self._mic_stream = None
+            self.mic_enabled = False
+
+    def stop_mic(self):
+        if self._mic_stream is not None:
+            try:
+                self._mic_stream.stop()
+                self._mic_stream.close()
+            except Exception:
+                pass
+        self._mic_stream = None
+        self._mic_ring.clear()
+
+    def _mic_callback(self, indata, frames, time_info, status):
+        x = np.asarray(indata, dtype=np.float32)
+        if x.ndim == 2:
+            x = x[:, 0]
+        self._mic_ring.push(np.repeat(x[:, None], 2, axis=1) * float(self.mic_gain))
+
+    def set_mic(self, enabled=None, device=..., gain=None, talkover=None):
+        if device is not ...:
+            self.mic_device = device
+        if gain is not None:
+            self.mic_gain = float(gain)
+        if talkover is not None:
+            self.talkover = bool(talkover)
+        if enabled is not None and bool(enabled) != self.mic_enabled:
+            self.mic_enabled = bool(enabled)
+            self.start_mic() if self.mic_enabled else self.stop_mic()
+        elif self.mic_enabled and device is not ...:
+            self.start_mic()                          # device changed while on: reopen
+
+    def _apply_mic(self, mix: np.ndarray, frames: int) -> np.ndarray:
+        """Ducks the music under the voice (talkover) and adds the mic in. Nothing to do when off."""
+        if not self.mic_enabled:
+            return mix
+        m = self._mic_ring.pop(frames)
+        lvl = float(np.sqrt(np.mean(m * m))) if m.size else 0.0
+        target = min(1.0, lvl * 6.0)
+        a = 0.6 if target > self._mic_env else 0.03   # fast attack, slow release
+        self._mic_env += (target - self._mic_env) * a
+        if self.talkover and self._mic_env > 0.01:
+            mix *= (1.0 - self.talkover_depth * self._mic_env)
+        mix += m
+        return mix
+
     def mix_block(self, frames: int) -> np.ndarray:
         """Renders `frames` stereo frames; returns float32 array shape (frames, 2)."""
         # Advance automix crossfader if active
@@ -1724,6 +1805,10 @@ class AudioEngine(QObject):
         if sir is not None:
             mix += sir
             smp_bus += sir
+
+        # Microphone / talkover: ducks the music under the voice and adds the mic (recorded too)
+        if self.mic_enabled:
+            mix = self._apply_mic(mix, frames)
 
         # Soft clip & convert to int16
         if self.master_gain != 1.0:

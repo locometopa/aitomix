@@ -488,6 +488,7 @@ class AtomixMP3Window(QWidget):
         if not self.selftest and not self.panels.skip_save_on_close:
             self.save_settings()
         self.engine.stop_recording()
+        self.engine.stop_mic()
         self.stems.stop()
         self.midi.close()
         self.panels.broadcaster.stop()
@@ -1762,6 +1763,8 @@ class AtomixMP3Window(QWidget):
             e.crossfader = 0.5
         elif action == "mix_now":
             e.trigger_automix()
+        elif action == "mic_toggle":
+            self.panels.toggle_mic()
         elif action == "automix_playlist":
             self.set_automix(not self.automix_on)
         elif action == "select_toggle":

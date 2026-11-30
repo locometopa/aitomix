@@ -347,3 +347,26 @@ d1.loop_beats = 0
 d1.render(512, 0.08, True)
 ok(abs(d1.pos - (_shadow + 512)) < 1200, "slip: leaving the loop snaps playback to where the song would be")
 d1.slip = False; d1.playing = False
+
+# ---- microphone / talkover ----
+e.mic_enabled = True; e.talkover = True; e.talkover_depth = 0.7; e.mic_gain = 1.0
+_loud = np.ones((4096, 2), dtype=np.float32) * 0.3
+for _ in range(20):
+    e._mic_ring.push(_loud)
+for _ in range(25):
+    e._apply_mic(np.ones((512, 2), dtype=np.float32), 512)   # warm up the voice envelope
+e._mic_ring.push(_loud)
+_o = e._apply_mic(np.ones((512, 2), dtype=np.float32), 512)
+ok(e._mic_env > 0.5, "talkover: the voice envelope rises while talking")
+ok(abs(float(_o[0, 0]) - ((1.0 - 0.7 * e._mic_env) + 0.3)) < 0.02, "talkover: music ducks and the mic is added on top")
+e.talkover = False
+for _ in range(10):
+    e._mic_ring.push(_loud)
+_o2 = e._apply_mic(np.ones((512, 2), dtype=np.float32), 512)
+ok(abs(float(_o2[0, 0]) - 1.3) < 0.02, "mic 'mix' mode adds the voice without ducking the music")
+e.mic_enabled = False
+_o3 = e._apply_mic(np.ones((512, 2), dtype=np.float32), 512)
+ok(float(_o3[0, 0]) == 1.0, "mic off leaves the master untouched")
+e.mic_device = None; e.mic_gain = 1.5; P.opt_mic = "talk"
+_mst = P.get_settings()
+ok(_mst.get("mic_gain") == 1.5 and _mst.get("opt_mic") == "talk", "mic settings (device, gain, mode) are saved")

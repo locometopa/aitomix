@@ -43,7 +43,7 @@ from PySide6.QtWidgets import (
     QCheckBox,
 )
 
-from audio_engine import list_output_devices, decode_audio_file, detect_bpm
+from audio_engine import list_output_devices, list_input_devices, decode_audio_file, detect_bpm
 from skin_parser import recolor_qimage
 from paths import user_data_dir, resource_dir
 from version import APP_NAME, UPDATE_REPO, __version__
@@ -636,6 +636,20 @@ _EXTRA_STRINGS = {
                 "Français": "Titre|Artiste|Fois|Qui", "German": "Titel|Künstler|Mal|Wer"},
     "ReqToPl": {"Español": "A la playlist", "English": "To playlist", "Français": "À la playlist", "German": "Zur Playlist"},
     "ReqRemove": {"Español": "Quitar", "English": "Remove", "Français": "Retirer", "German": "Entfernen"},
+    "MicTalk": {"Español": "Talkover", "English": "Talkover", "Français": "Talkover", "German": "Talkover"},
+    "MicMix": {"Español": "Mezcla", "English": "Mix in", "Français": "Mixer", "German": "Mischen"},
+    "MicTip": {"Español": "Micrófono: Talkover baja la música mientras hablas; Mezcla lo suma sin bajarla. "
+                          "La tarjeta de micro se elige en Configuración del Sonido.",
+               "English": "Microphone: Talkover ducks the music while you speak; Mix in adds it without ducking. "
+                          "Pick the mic card in Sound setup.",
+               "Français": "Micro : Talkover baisse la musique quand vous parlez.",
+               "German": "Mikrofon: Talkover senkt die Musik beim Sprechen."},
+    "MicTitle": {"Español": "Micrófono", "English": "Microphone", "Français": "Microphone", "German": "Mikrofon"},
+    "MicFail": {"Español": "No se pudo abrir el micrófono (%s)", "English": "Could not open the microphone (%s)",
+                "Français": "Impossible d'ouvrir le micro (%s)", "German": "Mikrofon konnte nicht geöffnet werden (%s)"},
+    "MicDev": {"Español": "Micrófono:", "English": "Microphone:", "Français": "Micro :", "German": "Mikrofon:"},
+    "MicNone": {"Español": "— por defecto —", "English": "— default —", "Français": "— par défaut —", "German": "— Standard —"},
+    "MicVol": {"Español": "Volumen micrófono:", "English": "Mic volume:", "Français": "Volume micro :", "German": "Mikrofonlautstärke:"},
     "SuggestBtn": {"Español": "Sugerir", "English": "Suggest", "Français": "Suggérer", "German": "Vorschlag"},
     "SuggestTitle": {"Español": "Canciones que combinan", "English": "Tracks that mix well",
                      "Français": "Titres qui s'enchaînent", "German": "Passende Titel"},
@@ -910,6 +924,26 @@ class SoundConfigDialog(QDialog):
         grid.addWidget(self.sld_cue_vol, 4, 1, 1, 2)
         grid.addWidget(self.lbl_cue_mix, 5, 0)
         grid.addWidget(self.sld_cue_mix, 5, 1, 1, 2)
+
+        # Microphone (talkover): choose the input card and its volume; turn it on in Opciones -> Micrófono
+        self.cmb_mic = QComboBox()
+        self.cmb_mic.addItem("— por defecto —", None)
+        try:
+            for dev_idx, label in list_input_devices():
+                self.cmb_mic.addItem(label, dev_idx)
+        except Exception:
+            pass
+        if engine.mic_device is not None:
+            j = self.cmb_mic.findData(engine.mic_device)
+            if j >= 0:
+                self.cmb_mic.setCurrentIndex(j)
+        self.sld_mic = QSlider(Qt.Orientation.Horizontal)
+        self.sld_mic.setRange(0, 200)
+        self.sld_mic.setValue(int(engine.mic_gain * 100))
+        grid.addWidget(QLabel("Micrófono:"), 6, 0)
+        grid.addWidget(self.cmb_mic, 6, 1, 1, 2)
+        grid.addWidget(QLabel("Volumen micrófono:"), 7, 0)
+        grid.addWidget(self.sld_mic, 7, 1, 1, 2)
         lay.addLayout(grid)
 
         lat = engine.output_latency_ms
@@ -994,6 +1028,7 @@ class SoundConfigDialog(QDialog):
         except Exception as ex:
             QMessageBox.warning(self, "AITOMIX", f"No se pudo abrir la tarjeta:\n{ex}")
             return False
+        e.set_mic(device=self.cmb_mic.currentData(), gain=self.sld_mic.value() / 100.0)
         lat = e.output_latency_ms
         self.lbl_status.setText(f"Latencia actual: {lat:.0f} ms" + (f"\nAviso: {e.last_error}" if e.last_error else ""))
         if e.last_error:
@@ -1865,6 +1900,7 @@ class AtomixBrowserPanels(QStackedWidget):
         self.opt_eq_mode = "normal"      # normal (frequencies) / stems (knobs = song parts)
         self.opt_quantize = True         # hot cues / loops / cue on the beat grid
         self.opt_requests = False        # song requests from phones (local web page)
+        self.opt_mic = "off"             # microphone: off / talk (talkover) / mix (no ducking)
         from requests_server import RequestServer
         self.requests = RequestServer(lambda: list(self.all_indexed_tracks))
         self.requests.requested.connect(self._on_song_requested)
@@ -3103,6 +3139,9 @@ class AtomixBrowserPanels(QStackedWidget):
                 self.lang, "StemsGpu" if self.opt_requests else "StemsOff")), self._cyc_requests, None),
             ("youtube", None, "YouTube ", lambda: (None, ": " + extra_string(
                 self.lang, "StemsGpu" if self.opt_youtube else "StemsOff")), self._cyc_youtube, None),
+            ("mic", None, "Micrófono ", lambda: (None, ": " + extra_string(
+                self.lang, {"talk": "MicTalk", "mix": "MicMix"}.get(self.opt_mic, "StemsOff"))),
+                self._cyc_mic, "MicTip"),
             ("sound", "SoundConfig", "Configuración del Sonido...", None, self._open_sound_dialog, "SoundCard"),
             ("skin", "Skins", "Cambiar Skin...", None, self._open_skin_dialog, "Skin"),
             ("visuals", "Visuals", "Seleccionar Plugin Visual...", None, self._open_visuals_dialog, "Visuals"),
@@ -3216,6 +3255,29 @@ class AtomixBrowserPanels(QStackedWidget):
     def _cyc_am_stems(self):
         self.engine.automix_stems = not self.engine.automix_stems
         self.options_changed.emit()
+
+    def _cyc_mic(self):
+        self.opt_mic = {"off": "talk", "talk": "mix", "mix": "off"}[self.opt_mic]
+        self._apply_mic_option()
+        if self.opt_mic != "off" and not self.engine.mic_enabled:   # device busy / none: fall back to off
+            self.opt_mic = "off"
+            QMessageBox.warning(self.window(), extra_string(self.lang, "MicTitle"),
+                                extra_string(self.lang, "MicFail") % (self.engine.last_error or "?"))
+        if "mic" in getattr(self, "_opt_rows", {}):
+            self._refresh_option_row("mic")
+        self.options_changed.emit()
+
+    def _apply_mic_option(self):
+        self.engine.set_mic(enabled=(self.opt_mic != "off"), talkover=(self.opt_mic == "talk"))
+
+    def toggle_mic(self):
+        """Quick on/off from a shortcut: off <-> talkover (keeps 'mix' if it was set)."""
+        self.opt_mic = "off" if self.opt_mic != "off" else "talk"
+        self._apply_mic_option()
+        if self.opt_mic != "off" and not self.engine.mic_enabled:
+            self.opt_mic = "off"
+        if "mic" in getattr(self, "_opt_rows", {}):
+            self._refresh_option_row("mic")
 
     def _cyc_requests(self):
         if self.opt_requests:
@@ -3377,6 +3439,7 @@ class AtomixBrowserPanels(QStackedWidget):
             "opt_waveform": self.opt_waveform, "opt_ai_stems": self.opt_ai_stems, "opt_youtube": self.opt_youtube,
             "opt_wave_size": self.opt_wave_size, "opt_wave_shape": self.opt_wave_shape,
             "opt_eq_mode": self.opt_eq_mode, "automix_stems": e.automix_stems, "opt_quantize": self.opt_quantize, "opt_requests": self.opt_requests,
+            "opt_mic": self.opt_mic, "mic_device": e.mic_device, "mic_gain": e.mic_gain,
             "opt_multi_instance": self.opt_multi_instance,
             "master_tempo": e.master_tempo, "pitch_range": e.pitch_range,
             "crossfader_mode": e.crossfader_mode, "eq_enabled": e.eq_enabled,
@@ -3410,6 +3473,16 @@ class AtomixBrowserPanels(QStackedWidget):
         if s.get("opt_requests") is True and not self.opt_requests:
             self.opt_requests = self.requests.start()
             self._apply_requests_option()
+        if isinstance(s.get("mic_device"), int) or s.get("mic_device") is None:
+            e.mic_device = s.get("mic_device")
+        if isinstance(s.get("mic_gain"), (int, float)):
+            e.mic_gain = float(s["mic_gain"])
+        if s.get("opt_mic") in ("off", "talk", "mix"):
+            self.opt_mic = s["opt_mic"]
+            if self.opt_mic != "off":
+                self._apply_mic_option()
+                if not e.mic_enabled:            # device gone / busy at startup
+                    self.opt_mic = "off"
         for k in ("opt_charts", "opt_tooltips", "opt_multi_instance"):
             if isinstance(s.get(k), bool):
                 setattr(self, k, s[k])

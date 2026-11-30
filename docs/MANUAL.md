@@ -224,6 +224,10 @@ Puedes tener la misma canción en los dos platos: cada plato guarda solo lo que 
   (graba en WAV y al parar lo convierte). *Partir a otra pista* empieza un archivo nuevo sin cortar.
 - **Emitir en directo**: en Grabar, configura un servidor **Icecast** (radio por internet) y
   emite en MP3 a 128 / 192 / 320 kbps.
+- **Micrófono (talkover)**: Opciones → *Micrófono* lo enciende: *Talkover* baja la música sola
+  mientras hablas y la vuelve a subir al callar; *Mezcla* suma tu voz sin bajar la música.
+  La tarjeta del micrófono y su volumen se eligen en *Configuración del Sonido...*. La tecla **G**
+  lo enciende y apaga al momento. La voz se graba y se emite igual que la música.
 
 ## 15. Visuales a pantalla completa
 
@@ -293,6 +297,7 @@ No guarda las canciones, ni los stems, ni el modelo de IA (se rehacen solos).
 | Info-Burbujas | Mostrar las ayudas al pasar el ratón |
 | Multi Instancia | Permitir abrir AITOMIX dos veces |
 | Peticiones por móvil | Página para que el público pida canciones (apartado 16) |
+| Micrófono | Micrófono con talkover: Talkover / Mezcla / apagado (apartado 14) |
 | Quantize | Hot cues, cue y loops en el beat (apartado 3) |
 | Modo EQ | Frecuencias o Stems (apartado 6) |
 | YouTube / Música online | Buscar y cargar de YouTube y SoundCloud (apartado 12) |
@@ -333,6 +338,7 @@ que suena, el izquierdo o el derecho). Los de serie:
 | , / . | Beat Jump 1 beat atrás / adelante |
 | Ctrl+, / Ctrl+. | Beat Jump 4 beats atrás / adelante |
 | Y | Modo Slip sí/no |
+| G | Micrófono sí/no (talkover) |
 | Q / W / E | Efecto 1 / 2 / 3 |
 | Ctrl+B / Ctrl+M / Ctrl+H | Kill graves / medios / agudos |
 | + / - (teclado numérico) | Volumen del plato |
@@ -354,6 +360,8 @@ partir grabación, paneles y más.
 - **Beat Jump** (`,` `.` y `Ctrl+,` `Ctrl+.`): salta 1 o 4 beats sin perder el compás; arrastra
   el loop si hay uno puesto.
 - **Modo Slip** (tecla **Y**): haz un loop o un scratch y, al soltar, la canción vuelve a donde iría.
+- **Micrófono con talkover** (Opciones → *Micrófono*, tecla **G**): baja la música mientras hablas;
+  la tarjeta del micro se elige en Configuración del Sonido.
 
 ### 1.0.13
 - **La ventana se ajusta a la pantalla**: en pantallas pequeñas o de poca resolución la skin
