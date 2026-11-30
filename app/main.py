@@ -199,17 +199,13 @@ class AtomixMP3Window(QWidget):
         self._apply_stem_options()
         self.panels.options_changed.connect(self._apply_stem_options)
 
-        # Preload the 2 bundled AtomixMP3 demo tracks so the user can test immediately.
-        # In the real app they are analysed in the background, so the window shows at once;
-        # the self-test and the test suites (offscreen) keep the old synchronous load.
+        # The real app starts with both decks empty. Only the self-test and the test suites
+        # (which run off-screen) load the 2 bundled demo tracks, to exercise the decks and stems.
         songs_dir = os.path.join(assets_dir, "Sample Songs")
-        if os.path.isdir(songs_dir):
+        if os.environ.get("QT_QPA_PLATFORM") == "offscreen" and os.path.isdir(songs_dir):
             mp3s = sorted(os.path.join(songs_dir, f) for f in os.listdir(songs_dir) if f.lower().endswith(".mp3"))[:2]
-            if os.environ.get("QT_QPA_PLATFORM") == "offscreen":
-                for chan, p in enumerate(mp3s, start=1):
-                    self.load_track_to_deck(p, chan)
-            else:
-                self.preload_async(mp3s)
+            for chan, p in enumerate(mp3s, start=1):
+                self.load_track_to_deck(p, chan)
 
         # 30 FPS UI repaint timer
         self._timer = QTimer(self)
