@@ -314,3 +314,36 @@ _sd = _panels.SuggestDialog(P, "8A", 128.0, P.suggest_tracks())
 ok(_sd.table.rowCount() == 1, "suggest dialog builds its table")
 _sd._load(2); app.processEvents()
 ok(win.engine.decks[2].path == SONGS[1] or d2.path == SONGS[1], "suggest dialog loads a track onto a deck")
+
+# ---- beat jump + slip ----
+d1.playing = d2.playing = False                        # don't trigger the "stop the playing deck?" prompt
+P.opt_security = "None"
+win.load_track_to_deck(SONGS[0], 1); app.processEvents()
+e.stop()                                               # drive render() single-threaded, no audio callback racing
+d1.quantize = False; d1.playing = False; d1.pitch = 0.5
+d1.detected_bpm = d1.bpm = 120.0; d1.first_beat_sec = 0.0
+_bl = d1.beat_frames()
+with d1.lock:
+    d1.pos = 100000.0
+d1.beat_jump(4)
+ok(abs(d1.pos - (100000.0 + 4 * _bl)) < 1.0, "beat jump +4 moves exactly four beats forward")
+d1.beat_jump(-1)
+ok(abs(d1.pos - (100000.0 + 3 * _bl)) < 1.0, "beat jump -1 moves one beat back")
+d1.set_loop(2); _ls = d1.loop_start; _len = d1.loop_end - d1.loop_start
+d1.beat_jump(4)
+ok(abs((d1.loop_start - _ls) - 4 * _bl) < 1.0 and abs((d1.loop_end - d1.loop_start) - _len) < 1.0,
+   "beat jump carries the active loop and keeps its length")
+d1.loop_beats = 0
+d1.slip = True; d1.playing = True
+with d1.lock:
+    d1.pos = 100000.0
+    d1.slip_pos = 100000.0
+d1.set_loop(1)
+for _ in range(200):
+    d1.render(512, 0.08, True)
+_shadow, _real = d1.slip_pos, d1.pos
+ok(_shadow > _real + 512, f"slip: the shadow playhead runs ahead while looping (shadow {_shadow:.0f} vs {_real:.0f})")
+d1.loop_beats = 0
+d1.render(512, 0.08, True)
+ok(abs(d1.pos - (_shadow + 512)) < 1200, "slip: leaving the loop snaps playback to where the song would be")
+d1.slip = False; d1.playing = False

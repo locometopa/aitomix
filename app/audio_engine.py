@@ -494,6 +494,12 @@ class Deck:
         self.loop_start = 0.0
         self.loop_end = 0.0
 
+        # Slip mode: while a loop or scratch holds the playhead, a shadow playhead keeps running
+        # underneath; when you leave the loop / release, playback jumps to where the song would be.
+        self.slip = False
+        self.slip_pos = 0.0
+        self._slip_diverged = False
+
         # Built-in AtomixMP3 DSP Effects (Flanger, Brake, Over-Loop)
         # All effect parameters are normalized 0..1 (they map 1:1 to the TriSliders)
         self.fx_flanger = False
@@ -607,6 +613,24 @@ class Deck:
                 self.pos = float(min(hc + (frac - hfrac) * bl, len(self.samples) - 1))
             else:
                 self.pos = float(self.hotcues[i])
+
+    def beat_jump(self, beats: float):
+        """Jump playback by `beats` beats (negative = back), keeping the exact beat phase.
+        A live loop moves with the jump; slip's shadow playhead jumps too."""
+        with self.lock:
+            if self.samples is None or self.bpm <= 0:
+                return
+            delta = beats * self.beat_frames()
+            n = len(self.samples)
+            if self.loop_beats > 0 and self.loop_end > self.loop_start:
+                length = self.loop_end - self.loop_start
+                self.loop_start = float(min(max(self.loop_start + delta, 0.0), n - 1))
+                self.loop_end = min(n - 1.0, self.loop_start + length)
+                self.pos = float(min(max(self.pos + delta, self.loop_start), self.loop_end))
+            else:
+                self.pos = float(min(max(self.pos + delta, 0.0), n - 1))
+            self.slip_pos = float(min(max(self.slip_pos + delta, 0.0), n - 1))
+            self._rb_active = False                  # discontinuity: restart the time-stretcher
 
     def grid_nudge(self, ms: float):
         self.first_beat_sec += ms / 1000.0
@@ -1018,6 +1042,20 @@ class Deck:
 
             n_total = len(self.samples)
             normal_rate = self.speed_ratio(pitch_range)
+
+            # Slip mode: keep a shadow playhead running at the plain playing rate while a loop or
+            # scratch holds the real one; snap back to it the moment that hold ends.
+            diverging = self.slip and self.playing and (self.loop_beats > 0 or self.scratching)
+            if diverging and not self._slip_diverged:
+                self.slip_pos = self.pos             # start the shadow where the song is now
+            elif self._slip_diverged and not diverging:
+                self.pos = float(min(max(self.slip_pos, 0.0), n_total - 1))
+                self._rb_active = False              # jumped back: restart the time-stretcher
+            if diverging:
+                self.slip_pos = float(min(max(self.slip_pos + frames * normal_rate, 0.0), n_total - 1))
+            else:
+                self.slip_pos = self.pos
+            self._slip_diverged = diverging
             if self.fx_brake:
                 self.fx_brake_speed = max(0.0, self.fx_brake_speed - frames / SAMPLE_RATE / brake_seconds(self.fx_brake_rate))
             else:

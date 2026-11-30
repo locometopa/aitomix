@@ -1721,6 +1721,16 @@ class AtomixMP3Window(QWidget):
             d.set_loop(int(action[4:]))
         elif action == "loop_off":
             d.loop_beats = 0
+        elif action == "beat_jump_back":
+            d.beat_jump(-1)
+        elif action == "beat_jump_fwd":
+            d.beat_jump(1)
+        elif action == "beat_jump_back4":
+            d.beat_jump(-4)
+        elif action == "beat_jump_fwd4":
+            d.beat_jump(4)
+        elif action == "slip_toggle":
+            d.slip = not d.slip
         elif action in ("effect1", "effect2", "effect3"):
             col = self.panels.fx_cols[(chan - 1) * 3 + int(action[-1]) - 1]
             col._toggle()

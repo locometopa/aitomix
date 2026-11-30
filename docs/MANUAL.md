@@ -76,6 +76,11 @@ naranja**; donde coinciden (bombos a la vez) se ve blanco.
   las acciones *Borrar hot cue* (atajos) o con el controlador. Se guardan con la canción.
 - **Loops**: teclas **1 / 2 / 3 / 4** = loop de 1 / 2 / 4 / 8 beats; **0** = quitar.
   **Reloop** (atajo) vuelve a poner el último loop que usaste en esa canción.
+- **Beat Jump**: salta un número de beats sin perder el compás. Teclas **,** y **.** = 1 beat
+  atrás/adelante; **Ctrl+,** y **Ctrl+.** = 4 beats. Si hay un loop puesto, el loop salta contigo.
+- **Modo Slip** (tecla **Y**): mientras está activo, puedes hacer un loop o un scratch y, al
+  quitarlo, la canción sigue **donde iría** si no hubieras tocado nada (por debajo nunca se para).
+  Ideal para meter un loop o un scratch rápido y volver al sitio sin descuadrar la mezcla.
 - **Quantize** (Opciones → *Quantize*, activo por defecto; también atajo *Quantize sí/no*):
   - los hot cues y el cue se guardan **justo en el beat** más cercano;
   - los loops empiezan en el beat (nunca a destiempo);
@@ -325,6 +330,9 @@ que suena, el izquierdo o el derecho). Los de serie:
 | A | AutoMix ahora |
 | 1 / 2 / 3 / 4 | Loop de 1 / 2 / 4 / 8 beats |
 | 0 | Quitar loop |
+| , / . | Beat Jump 1 beat atrás / adelante |
+| Ctrl+, / Ctrl+. | Beat Jump 4 beats atrás / adelante |
+| Y | Modo Slip sí/no |
 | Q / W / E | Efecto 1 / 2 / 3 |
 | Ctrl+B / Ctrl+M / Ctrl+H | Kill graves / medios / agudos |
 | + / - (teclado numérico) | Volumen del plato |
@@ -343,6 +351,9 @@ partir grabación, paneles y más.
 ### 1.0.14
 - **Sugerir la siguiente canción**: el botón *Sugerir* en Buscar propone canciones de tu
   biblioteca que combinan con la que suena (tono compatible y BPM cercano).
+- **Beat Jump** (`,` `.` y `Ctrl+,` `Ctrl+.`): salta 1 o 4 beats sin perder el compás; arrastra
+  el loop si hay uno puesto.
+- **Modo Slip** (tecla **Y**): haz un loop o un scratch y, al soltar, la canción vuelve a donde iría.
 
 ### 1.0.13
 - **La ventana se ajusta a la pantalla**: en pantallas pequeñas o de poca resolución la skin
