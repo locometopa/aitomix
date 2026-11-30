@@ -192,6 +192,10 @@ doble clic = valor inicial. Teclas **Q / W / E** = encender/apagar los efectos 1
 - **Playlist** a la derecha (Mayús+Enter añade la canción seleccionada).
 - **Buscar**: escribe parte del nombre o del artista.
 - Las listas se ordenan pinchando la cabecera (BPM, Tono...).
+- **Sugerir**: el botón *Sugerir* (arriba, en Buscar) propone, de tu biblioteca, las canciones
+  que mejor enganchan con la que está sonando: **tono compatible** (mismo tono o armónico) y
+  **BPM cercano** (cuenta también la mitad y el doble). Doble clic o los botones la cargan en un
+  plato. Para que salgan bien, analiza antes la biblioteca (*Analizar todo*).
 
 ## 12. Música online: YouTube y SoundCloud
 
@@ -335,6 +339,10 @@ Quantize, toda la rejilla y el tono, pads y modos de pad, filtro, stems, sirenas
 partir grabación, paneles y más.
 
 ## 22. Novedades por versión
+
+### 1.0.14
+- **Sugerir la siguiente canción**: el botón *Sugerir* en Buscar propone canciones de tu
+  biblioteca que combinan con la que suena (tono compatible y BPM cercano).
 
 ### 1.0.13
 - **La ventana se ajusta a la pantalla**: en pantallas pequeñas o de poca resolución la skin

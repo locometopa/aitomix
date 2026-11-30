@@ -295,3 +295,22 @@ ok("Peticiones" in mw.browser.textCursor().block().text(), "clicking the index j
 mw.search.setText("Ctrl + arrastrar"); mw._find()
 ok(mw.browser.textCursor().hasSelection(), "search finds text in the manual")
 mw.close()
+
+# ---- suggest next track (harmonic + BPM) ----
+win.load_track_to_deck(SONGS[0], 1); app.processEvents()
+d1.playing = True; d1.key = "8A"; d1.detected_bpm = d1.bpm = 128.0
+d2.samples = None; d2.path = ""                       # free deck B so SONGS[1] can be suggested
+P.all_indexed_tracks = list(SONGS)
+P.bpm.set(SONGS[1], 127.0, key="9A")                  # harmonic neighbour, close BPM
+_rows = P.suggest_tracks()
+ok(len(_rows) == 1 and _rows[0][0] == SONGS[1] and _rows[0][3] == 1, "suggest: harmonic + close-BPM track is offered")
+P.bpm.set(SONGS[1], 128.0, key="2A")                  # clashing key but identical BPM -> still offered on BPM
+_r2 = P.suggest_tracks()
+ok(len(_r2) == 1 and _r2[0][3] == 0 and _r2[0][4] < 0.5, "suggest: clashing key but identical BPM is offered on BPM alone")
+P.bpm.set(SONGS[1], 200.0, key="2A")                  # clashing key AND far BPM -> dropped
+ok(P.suggest_tracks() == [], "suggest: a clashing key and a far BPM is dropped")
+P.bpm.set(SONGS[1], 127.0, key="9A")
+_sd = _panels.SuggestDialog(P, "8A", 128.0, P.suggest_tracks())
+ok(_sd.table.rowCount() == 1, "suggest dialog builds its table")
+_sd._load(2); app.processEvents()
+ok(win.engine.decks[2].path == SONGS[1] or d2.path == SONGS[1], "suggest dialog loads a track onto a deck")

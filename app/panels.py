@@ -636,6 +636,18 @@ _EXTRA_STRINGS = {
                 "Français": "Titre|Artiste|Fois|Qui", "German": "Titel|Künstler|Mal|Wer"},
     "ReqToPl": {"Español": "A la playlist", "English": "To playlist", "Français": "À la playlist", "German": "Zur Playlist"},
     "ReqRemove": {"Español": "Quitar", "English": "Remove", "Français": "Retirer", "German": "Entfernen"},
+    "SuggestBtn": {"Español": "Sugerir", "English": "Suggest", "Français": "Suggérer", "German": "Vorschlag"},
+    "SuggestTitle": {"Español": "Canciones que combinan", "English": "Tracks that mix well",
+                     "Français": "Titres qui s'enchaînent", "German": "Passende Titel"},
+    "SuggestFor": {"Español": "Combinan con lo que suena: %s · %.0f BPM", "English": "Mix with what's playing: %s · %.0f BPM",
+                   "Français": "S'enchaînent avec : %s · %.0f BPM", "German": "Passen zu: %s · %.0f BPM"},
+    "SuggestCols": {"Español": "Título|Autor|BPM|Tono|Encaje", "English": "Title|Artist|BPM|Key|Match",
+                    "Français": "Titre|Artiste|BPM|Ton|Accord", "German": "Titel|Künstler|BPM|Tonart|Passung"},
+    "SuggestNone": {"Español": "Pon una canción sonando y analiza tu biblioteca (BPM y tono) para ver sugerencias.",
+                    "English": "Play a track and analyse your library (BPM and key) to see suggestions.",
+                    "Français": "Lancez un titre et analysez votre bibliothèque.", "German": "Spiele einen Titel und analysiere die Bibliothek."},
+    "SuggestSame": {"Español": "mismo tono", "English": "same key", "Français": "même ton", "German": "gleiche Tonart"},
+    "SuggestHarm": {"Español": "armónico", "English": "harmonic", "Français": "harmonique", "German": "harmonisch"},
     "OptManual": {"Español": "Manual...", "English": "Manual...", "Français": "Manuel...", "German": "Handbuch..."},
     "OptBackup": {"Español": "Copia de seguridad...", "English": "Backup...", "Français": "Sauvegarde...",
                   "German": "Sicherung..."},
@@ -1665,6 +1677,88 @@ class RequestsDialog(QDialog):
             self._fill()
 
 
+class SuggestDialog(QDialog):
+    """Library tracks that mix well with the deck on air (harmonic key + close BPM).
+    Double-click or the buttons load one onto a deck."""
+
+    def __init__(self, panels, tgt_key, tgt_bpm, rows, parent=None):
+        super().__init__(parent)
+        self.p = panels
+        L = panels.lang
+        self.setWindowTitle(extra_string(L, "SuggestTitle"))
+        self.resize(600, 420)
+        lay = QVBoxLayout(self)
+        head = QLabel(extra_string(L, "SuggestFor") % (tgt_key or "?", tgt_bpm))
+        head.setStyleSheet("font-weight: bold;")
+        lay.addWidget(head)
+        self.table = QTableWidget(0, 5)
+        self.table.setHorizontalHeaderLabels(extra_string(L, "SuggestCols").split("|"))
+        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.table.verticalHeader().setVisible(False)
+        self.table.setColumnWidth(1, 150)
+        self.table.setColumnWidth(2, 50)
+        self.table.setColumnWidth(3, 46)
+        self.table.setColumnWidth(4, 120)
+        self.table.doubleClicked.connect(lambda: self._load(0))
+        lay.addWidget(self.table, 1)
+        from requests_server import split_name
+        same, harm = extra_string(L, "SuggestSame"), extra_string(L, "SuggestHarm")
+        self.table.setRowCount(len(rows))
+        for r, (path, bpm, key, h, bdiff) in enumerate(rows):
+            title, author = split_name(path)
+            it = QTableWidgetItem(title)
+            it.setData(Qt.ItemDataRole.UserRole, path)
+            self.table.setItem(r, 0, it)
+            self.table.setItem(r, 1, QTableWidgetItem(author))
+            self.table.setItem(r, 2, QTableWidgetItem(f"{bpm:.0f}" if bpm else "—"))
+            self.table.setItem(r, 3, QTableWidgetItem(key or "—"))
+            tag = (f"★ {same}" if h == 2 else f"✓ {harm}" if h == 1 else "")
+            if bdiff is not None and bdiff > 0.5:
+                tag = (tag + f"  ±{bdiff:.0f}%").strip()
+            elif bdiff is not None:
+                tag = (tag + "  =BPM").strip()
+            self.table.setItem(r, 4, QTableWidgetItem(tag))
+        if rows:
+            self.table.selectRow(0)
+        row = QHBoxLayout()
+        for text, fn in ((extra_string(L, "LoadDeck1"), lambda: self._load(1)),
+                         (extra_string(L, "LoadDeck2"), lambda: self._load(2)),
+                         (extra_string(L, "ReqToPl"), self._to_playlist)):
+            b = QPushButton(text)
+            b.clicked.connect(fn)
+            row.addWidget(b)
+        row.addStretch()
+        b = QPushButton("OK")
+        b.clicked.connect(self.accept)
+        row.addWidget(b)
+        lay.addLayout(row)
+
+    def _selected(self) -> str:
+        r = self.table.currentRow()
+        it = self.table.item(r, 0) if r >= 0 else None
+        return it.data(Qt.ItemDataRole.UserRole) if it else ""
+
+    def _free_deck(self) -> int:
+        e = self.p.engine
+        if e.decks[1].playing and not e.decks[2].playing:
+            return 2
+        if e.decks[2].playing and not e.decks[1].playing:
+            return 1
+        return 2 if e.crossfader < 0.5 else 1
+
+    def _load(self, chan: int):
+        p = self._selected()
+        if p:
+            self.p.load_track.emit(p, chan or self._free_deck())
+
+    def _to_playlist(self):
+        p = self._selected()
+        if p:
+            self.p.add_to_playlist(p)
+
+
 class _YtBridge(QObject):
     result = Signal(int, object, str)     # query id, [YtResult], error kind
 
@@ -2496,6 +2590,12 @@ class AtomixBrowserPanels(QStackedWidget):
         self.btn_requests.setVisible(False)
         top.addSpacing(4)
         top.addWidget(self.btn_requests)
+        self.btn_suggest = QPushButton(extra_string(self.lang, "SuggestBtn"))
+        self.btn_suggest.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_suggest.setFixedHeight(20)
+        self.btn_suggest.clicked.connect(self._open_suggest)
+        top.addSpacing(4)
+        top.addWidget(self.btn_suggest)
         top.addSpacing(8)
         self.lbl_yt_status = QLabel("")
         self.lbl_yt_status.setStyleSheet("color: #B8B8E0;")
@@ -3164,6 +3264,52 @@ class AtomixBrowserPanels(QStackedWidget):
         RequestsDialog(self, self.window()).exec()
         self._refresh_requests_button()
 
+    def _suggest_target(self):
+        """The deck a suggestion should mix with: the one on air (the louder, if both play),
+        else any loaded deck."""
+        e = self.engine
+        loaded = [d for d in (e.decks[1], e.decks[2]) if d.samples is not None]
+        playing = [d for d in loaded if d.playing]
+        if len(playing) == 2:
+            return e.decks[1] if e.crossfader < 0.5 else e.decks[2]
+        if playing:
+            return playing[0]
+        return loaded[0] if loaded else None
+
+    def suggest_tracks(self, limit: int = 40) -> list:
+        """Library tracks that mix well with the deck on air: harmonically compatible key and a
+        close BPM (half / double counted). Returns [(path, bpm, key, harm, bpm_diff_pct), ...]."""
+        d = self._suggest_target()
+        if d is None:
+            return []
+        from keydetect import compatible
+        tgt_key, tgt_bpm = d.effective_key(), float(d.bpm or 0.0)
+        loaded = {os.path.normcase(getattr(x, "path", "")) for x in self.engine.decks.values()}
+        out = []
+        for p in self.all_indexed_tracks:
+            if os.path.normcase(p) in loaded:
+                continue
+            bpm, key = self.bpm.get(p), self.bpm.get_key(p)
+            harm = compatible(key, tgt_key) if (key and tgt_key) else 0
+            bdiff = None
+            if bpm and tgt_bpm:
+                bdiff = min(abs(c - tgt_bpm) / tgt_bpm * 100.0 for c in (bpm, bpm * 2, bpm / 2))
+            if harm == 0 and (bdiff is None or bdiff > 6.0):
+                continue
+            score = harm * 1000.0 - (bdiff if bdiff is not None else 50.0)
+            out.append((score, p, bpm or 0.0, key, harm, bdiff))
+        out.sort(key=lambda t: -t[0])
+        return [t[1:] for t in out[:limit]]
+
+    def _open_suggest(self):
+        d = self._suggest_target()
+        rows = self.suggest_tracks()
+        if d is None or not rows:
+            QMessageBox.information(self.window(), extra_string(self.lang, "SuggestTitle"),
+                                    extra_string(self.lang, "SuggestNone"))
+            return
+        SuggestDialog(self, d.effective_key(), float(d.bpm or 0.0), rows, self.window()).exec()
+
     def _cyc_quantize(self):
         self.opt_quantize = not self.opt_quantize
         self.options_changed.emit()
@@ -3339,6 +3485,8 @@ class AtomixBrowserPanels(QStackedWidget):
         col = lambda k, d: L.get("Columns", k, d)
         self.btn_analyze.setText(extra_string(L, "AnalyzeAll"))
         self._refresh_requests_button()
+        if hasattr(self, "btn_suggest"):
+            self.btn_suggest.setText(extra_string(L, "SuggestBtn"))
         self.btn_analyze.setToolTip(extra_string(L, "AnalyzeTip"))
         if getattr(self, "lists_root", None) is not None:
             self.lists_root.setText(0, extra_string(L, "MyLists"))
