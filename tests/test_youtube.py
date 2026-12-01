@@ -42,6 +42,20 @@ yt.STORE.put("FAKE0000001", data, {"title": "Song", "author": "Artist"})
 s, meta = decode_audio_file(yt.path_for("FAKE0000001"))
 ref, _ = decode_audio_file(SONGS[0])
 ok(s.shape == ref.shape and meta["title"] == "Song" and meta["author"] == "Artist", "decoded from memory like the file")
+
+# ---------- guess_ext + download_to_file (online favourites) ----------
+ok(yt.guess_ext(b"\x1a\x45\xdf\xa3x") == ".webm" and yt.guess_ext(b"\0\0\0\x20ftypM4A ") == ".m4a"
+   and yt.guess_ext(b"ID3abc") == ".mp3" and yt.guess_ext(b"\xff\xf1\x50") == ".aac"
+   and yt.guess_ext(b"OggSxx") == ".ogg" and yt.guess_ext(b"??") == ".m4a", "guess_ext maps audio containers to extensions")
+_dldir = tempfile.mkdtemp(prefix="aitomix_dl_")
+yt.STORE.put("DLFAKE00001", data, {"title": "My Song", "author": "The Band", "id": "DLFAKE00001"})
+_f = yt.download_to_file("youtube:DLFAKE00001", _dldir)
+ok(os.path.isfile(_f) and os.path.dirname(_f) == _dldir and os.path.getsize(_f) == len(data),
+   f"download_to_file saves the audio to disk ({os.path.basename(_f)})")
+ok(os.path.basename(_f).startswith("The Band - My Song") and yt.download_to_file("youtube:DLFAKE00001", _dldir) == _f,
+   "named 'Author - Title' and not downloaded twice")
+_ds, _dm = decode_audio_file(_f)
+ok(_ds.shape == ref.shape, "the downloaded file decodes like the original")
 small = yt.MemoryStore(max_bytes=len(data) * 2 + 10)
 for i in range(4):
     small.put(f"v{i}", data, {})
@@ -83,6 +97,39 @@ ok(P.search_stack.currentWidget() is P.yt_table and P.search_edit.placeholderTex
 P.set_search_source("local")
 ok(P.search_stack.currentWidget() is P.search_table, "back to my music")
 ok(P.get_settings()["opt_youtube"] is True, "option saved with the settings")
+
+# ---------- online favourites (star + download) ----------
+os.environ["AITOMIX_DOWNLOADS"] = tempfile.mkdtemp(prefix="aitomix_favdl_")
+ok("favonline" in P.src_btns and not P.src_btns["favonline"].isHidden(), "the ★ Favoritas source button is there")
+_op = "youtube:FAVTEST0001"
+yt.STORE.put("FAVTEST0001", data, {"title": "Fav Song", "author": "Fav Artist", "id": "FAVTEST0001"})
+ok(not P.is_online_favorite(_op), "a song starts not favourited")
+P.toggle_online_favorite(_op, "Fav Song", "Fav Artist", 200)
+ok(P.is_online_favorite(_op) and P.online_fav_entry(_op)["author"] == "Fav Artist", "star an online song keeps its title/author")
+P.set_search_source("favonline")
+ok(P._search_source == "favonline" and P.search_stack.currentWidget() is P.yt_table and P.yt_table.rowCount() == 1,
+   "★ Favoritas lists the starred songs in the online table")
+_c = P.yt_table.item(0, 0)
+ok(_c.data(Qt.ItemDataRole.UserRole + 2) == _op and "\u2605" in _c.text(), "a not-downloaded favourite shows the ★ mark")
+# download it (writes a real file, favourites the Descargas folder, marks it ✓)
+P.download_online(_op, "Fav Song", "Fav Artist", 200)
+ok(pump(10, lambda: bool(P.online_fav_entry(_op).get("file"))), "download_online saves a real file for the favourite")
+_ent = P.online_fav_entry(_op)
+ok(os.path.isfile(_ent["file"]) and os.path.dirname(_ent["file"]) in P.favorites,
+   "the downloaded song is a real file and its folder is a favourite folder")
+P.set_search_source("favonline")
+_c = P.yt_table.item(0, 0)
+ok("\u2713" in _c.text() and _c.data(Qt.ItemDataRole.UserRole) == _ent["file"],
+   "a downloaded favourite shows ✓ and loads from the local file")
+# settings round-trip
+_st = P.get_settings()
+P.online_favorites = []
+P.apply_settings(_st)
+ok(P.is_online_favorite(_op) and P.online_fav_entry(_op)["file"] == _ent["file"], "online favourites survive save/restore")
+P.toggle_online_favorite(_op)
+ok(not P.is_online_favorite(_op), "un-starring removes it from the favourites")
+P.set_search_source("local")
+del os.environ["AITOMIX_DOWNLOADS"]
 
 # fake fetch: the loader thread fills the store, then the deck loads from memory
 real_fetch = yt.fetch

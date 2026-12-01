@@ -211,6 +211,14 @@ doble clic = valor inicial. Teclas **Q / W / E** = encender/apagar los efectos 1
   próxima vez que pidas esa canción, incluso tras reiniciar o sin conexión, **carga al instante**
   y sin volver a descargar.
 - En SoundCloud se descartan los avances de 30 s de las canciones de pago.
+- **Favoritas online**: clic derecho sobre un resultado → *Añadir a Favoritas online* (★). El botón
+  **★ Favoritas** de Buscar las lista todas juntas, así las tienes a mano sin volver a buscar;
+  doble clic o arrástralas a un plato.
+- **Descargar al disco**: clic derecho sobre una favorita (o cualquier resultado) → *Descargar al
+  disco*. Guarda la canción como un archivo real en `Documentos\AITOMIX\Descargas` (carpeta que se
+  crea sola y se añade a *Favoritos*), así la tienes para siempre, sin conexión y con carga
+  instantánea. Eliges tú cuáles descargar; las descargadas se marcan con ✓ y se cargan ya desde el
+  archivo. Puedes cambiar la carpeta con la variable de entorno `AITOMIX_DOWNLOADS`.
 - Si una búsqueda falla, AITOMIX se actualiza solo la herramienta de descarga (yt-dlp).
 - Es para uso personal: sacar el audio de YouTube va contra sus condiciones.
 
@@ -314,7 +322,7 @@ cada grupo:
 | Micrófono | Micrófono con talkover: Talkover / Mezcla / apagado (apartado 14) |
 | Quantize | Hot cues, cue y loops en el beat (apartado 3) |
 | Modo EQ | Frecuencias o Stems (apartado 6) |
-| YouTube / Música online | Buscar y cargar de YouTube y SoundCloud (apartado 12) |
+| YouTube / Música online | Buscar, marcar favoritas (★) y descargar de YouTube y SoundCloud (apartado 12) |
 | Auto BPM / Sincronización / Ganancia / Pitch-Reset | Ayudas automáticas al cargar y mezclar |
 | Inicio / Fin / Duración del AutoMix, AutoMix con stems | Apartado 10 |
 | Ondas, Tamaño y Forma de la onda | Apartado 2 |
@@ -367,6 +375,12 @@ Quantize, toda la rejilla y el tono, pads y modos de pad, filtro, stems, sirenas
 partir grabación, paneles y más.
 
 ## 22. Novedades por versión
+
+### 1.0.18
+- **Favoritas online y descargas**: marca canciones de YouTube/SoundCloud como favoritas (★) y
+  tenlas todas juntas en el nuevo botón **★ Favoritas** de Buscar. Puedes **descargar** las que
+  quieras a `Documentos\AITOMIX\Descargas` (se añade a Favoritos): quedan como archivos reales,
+  offline, con carga instantánea y marcadas con ✓ (apartado 12).
 
 ### 1.0.17
 - **Icono nuevo**: el programa estrena un icono más moderno (vinilo con botón de play sobre

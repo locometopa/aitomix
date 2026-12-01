@@ -52,7 +52,7 @@ from effects import EFFECTS, DEFAULT_SLOTS
 from fxrack import FxRack, FxTheme
 import youtube
 
-AUDIO_EXTS = (".mp3", ".wav", ".wma", ".flac", ".ogg", ".m4a")
+AUDIO_EXTS = (".mp3", ".wav", ".wma", ".flac", ".ogg", ".m4a", ".webm", ".aac", ".opus")
 CHROMA_RGB = (140, 98, 57)
 LIST_FONT = "Segoe UI"  # font of the track lists and the folder tree (clearer than the skin's Tahoma)
 LIST_ROW_H = 16         # compact rows, like the original lists
@@ -814,6 +814,28 @@ _EXTRA_STRINGS = {
                      "Français": "yt-dlp mis à jour : redémarrez AITOMIX", "German": "yt-dlp aktualisiert: AITOMIX neu starten"},
     "YtOpen": {"Español": "Abrir en YouTube", "English": "Open on YouTube", "Français": "Ouvrir sur YouTube",
                "German": "Auf YouTube öffnen"},
+    "FavOnline": {"Español": "★ Favoritas", "English": "★ Favourites", "Français": "★ Favoris", "German": "★ Favoriten"},
+    "FavOnlineAdd": {"Español": "Añadir a Favoritas online", "English": "Add to online favourites",
+                     "Français": "Ajouter aux favoris en ligne", "German": "Zu Online-Favoriten"},
+    "FavOnlineRemove": {"Español": "Quitar de Favoritas online", "English": "Remove from online favourites",
+                        "Français": "Retirer des favoris en ligne", "German": "Aus Online-Favoriten entfernen"},
+    "FavOnlineDownload": {"Español": "Descargar al disco", "English": "Download to disk",
+                          "Français": "Télécharger sur le disque", "German": "Auf die Festplatte laden"},
+    "FavOnlineDownloading": {"Español": "Descargando: %s", "English": "Downloading: %s",
+                             "Français": "Téléchargement : %s", "German": "Laden: %s"},
+    "FavOnlineSaved": {"Español": "Descargada en Descargas: %s", "English": "Saved to Downloads: %s",
+                       "Français": "Enregistré dans Téléchargements : %s", "German": "In Downloads gespeichert: %s"},
+    "FavOnlineErr": {"Español": "No se pudo descargar la canción", "English": "Couldn't download the song",
+                     "Français": "Téléchargement impossible", "German": "Download fehlgeschlagen"},
+    "FavOnlineEmpty": {"Español": "Marca canciones online con ★ (clic derecho) para tenerlas aquí",
+                       "English": "Star online songs (right-click) to keep them here",
+                       "Français": "Marquez des titres en ligne avec ★ (clic droit) pour les garder ici",
+                       "German": "Online-Titel mit ★ (Rechtsklick) markieren, um sie hier zu behalten"},
+    "FavOnlineHint": {"Español": "%d favoritas · doble clic o arrastra a un plato · clic derecho para descargar",
+                      "English": "%d favourites · double-click or drag to a deck · right-click to download",
+                      "Français": "%d favoris · double-clic ou glisser vers une platine · clic droit pour télécharger",
+                      "German": "%d Favoriten · Doppelklick oder auf ein Deck ziehen · Rechtsklick zum Laden"},
+    "FavOnlineMark": {"Español": "✓ descargada", "English": "✓ downloaded", "Français": "✓ téléchargé", "German": "✓ geladen"},
     "YtMissing": {"Español": "Falta yt-dlp", "English": "yt-dlp missing", "Français": "yt-dlp manquant",
                   "German": "yt-dlp fehlt"},
     "ColDuration": {"Español": "Duración", "English": "Length", "Français": "Durée", "German": "Länge"},
@@ -1811,6 +1833,7 @@ class YouTubeTable(DraggableTrackTable):
 
     def __init__(self, cd_icon: QIcon, parent=None):
         super().__init__(cd_icon, parent)
+        self.panels_ref = None
         self.setColumnCount(3)
         self.setHorizontalHeaderLabels(["Título", "Autor", "Duración"])
         self.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
@@ -1818,11 +1841,22 @@ class YouTubeTable(DraggableTrackTable):
         self.setColumnWidth(2, 70)
 
     def set_results(self, results: list):
+        P = getattr(self, "panels_ref", None)
         self.setRowCount(len(results))
         for r, res in enumerate(results):
-            it0 = QTableWidgetItem(self.cd_icon, res.title)
-            it0.setData(Qt.ItemDataRole.UserRole, res.path)
-            it0.setData(Qt.ItemDataRole.UserRole + 1, res.url)
+            online = getattr(res, "online_path", res.path)
+            file = getattr(res, "file", "")
+            load_path = file or res.path
+            title = res.title
+            if file:
+                title = "\u2713 " + title                       # downloaded
+            elif P is not None and P.is_online_favorite(online):
+                title = "\u2605 " + title                       # starred
+            it0 = QTableWidgetItem(self.cd_icon, title)
+            it0.setData(Qt.ItemDataRole.UserRole, load_path)
+            it0.setData(Qt.ItemDataRole.UserRole + 1, getattr(res, "url", ""))
+            it0.setData(Qt.ItemDataRole.UserRole + 2, online)
+            it0.setData(Qt.ItemDataRole.UserRole + 3, (res.title, res.author, float(res.duration or 0.0)))
             it0.setToolTip(f"{res.author} - {res.title}")
             self.setItem(r, 0, it0)
             self.setItem(r, 1, QTableWidgetItem(res.author))
@@ -1841,25 +1875,49 @@ class YouTubeTable(DraggableTrackTable):
         drag.exec(Qt.DropAction.CopyAction)
 
     def _on_context_menu(self, pos):
-        path = self._selected_path()
-        if not path:
+        it = self.item(self.currentRow(), 0)
+        if it is None:
             return
+        load_path = it.data(Qt.ItemDataRole.UserRole)
+        if not load_path:
+            return
+        online = it.data(Qt.ItemDataRole.UserRole + 2) or load_path
+        url = it.data(Qt.ItemDataRole.UserRole + 1) or ""
+        title, author, duration = it.data(Qt.ItemDataRole.UserRole + 3) or ("", "", 0.0)
+        P = getattr(self, "panels_ref", None)
+        is_stream = bool(youtube.source_of(online))
         menu = QMenu(self)
         a1 = menu.addAction(extra_string(self.lang, "LoadDeck1"))
         a2 = menu.addAction(extra_string(self.lang, "LoadDeck2"))
-        menu.addSeparator()
-        sc = youtube.source_of(path) == youtube.SC_SCHEME
-        it = self.item(self.currentRow(), 0)
-        page = it.data(Qt.ItemDataRole.UserRole + 1) if it else ""
-        ao = menu.addAction(extra_string(self.lang, "ScOpen" if sc else "YtOpen"))
-        ao.setEnabled(bool(page) or not sc)
+        af = ar = ad = ao = None
+        if P is not None and is_stream:
+            menu.addSeparator()
+            if P.is_online_favorite(online):
+                ar = menu.addAction(extra_string(self.lang, "FavOnlineRemove"))
+            else:
+                af = menu.addAction(extra_string(self.lang, "FavOnlineAdd"))
+            ent = P.online_fav_entry(online)
+            downloaded = bool(ent and ent.get("file") and os.path.isfile(ent["file"]))
+            if not downloaded:
+                ad = menu.addAction(extra_string(self.lang, "FavOnlineDownload"))
+        if is_stream:
+            menu.addSeparator()
+            sc = youtube.source_of(online) == youtube.SC_SCHEME
+            ao = menu.addAction(extra_string(self.lang, "ScOpen" if sc else "YtOpen"))
+            ao.setEnabled(bool(url) or not sc)
         act = menu.exec(self.viewport().mapToGlobal(pos))
+        if act is None:
+            return
         if act == a1:
-            self.load_requested.emit(path, 1)
+            self.load_requested.emit(load_path, 1)
         elif act == a2:
-            self.load_requested.emit(path, 2)
+            self.load_requested.emit(load_path, 2)
+        elif act == af or act == ar:
+            P.toggle_online_favorite(online, title, author, duration)
+        elif act == ad:
+            P.download_online(online, title, author, duration)
         elif act == ao:
-            webbrowser.open(page or f"https://www.youtube.com/watch?v={youtube.video_id(path)}")
+            webbrowser.open(url or f"https://www.youtube.com/watch?v={youtube.video_id(online)}")
 
 
 # ---------- Main 6-Panel Container ----------
@@ -1884,6 +1942,11 @@ class AtomixBrowserPanels(QStackedWidget):
         self.all_indexed_tracks: list[str] = []
         self.scanned_tracks: list[str] = []   # songs found by "Escanear Discos Duros" (library.json)
         self.favorites: list[str] = [os.path.join(assets_dir, "Sample Songs")]
+        self.online_favorites: list[dict] = []   # starred online songs: {path,title,author,duration,file}
+        self._downloader = youtube.Downloader(self.downloads_dir, self)
+        self._downloader.progress.connect(self._on_download_progress)
+        self._downloader.done.connect(self._on_download_done)
+        self._downloader.failed.connect(self._on_download_failed)
         self.playlist: list[str] = []
         self.history: list[str] = []
         self._amix_btns: list[SpriteButton] = []
@@ -2611,7 +2674,7 @@ class AtomixBrowserPanels(QStackedWidget):
         top.addSpacing(6)
         # Source: my music / YouTube (only with Opciones -> YouTube: Activo)
         self.src_btns = {}
-        for key in ("local", "youtube", "soundcloud"):
+        for key in ("local", "youtube", "soundcloud", "favonline"):
             b = QPushButton()
             b.setCheckable(True)
             b.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -2663,6 +2726,7 @@ class AtomixBrowserPanels(QStackedWidget):
         self.search_table.load_requested.connect(self.load_track.emit)
         self.search_table.add_playlist_requested.connect(self.add_to_playlist)
         self.yt_table = YouTubeTable(self.sheet.small_icon_cd())
+        self.yt_table.panels_ref = self
         self.yt_table.load_requested.connect(self.load_track.emit)
         self.search_stack = QStackedWidget()
         self.search_stack.addWidget(self.search_table)
@@ -2743,7 +2807,7 @@ class AtomixBrowserPanels(QStackedWidget):
             youtube.check_for_update_async()
 
     def set_search_source(self, key: str):
-        if key in ("youtube", "soundcloud") and not self.opt_youtube:
+        if key in ("youtube", "soundcloud", "favonline") and not self.opt_youtube:
             key = "local"
         if key != self._search_source and key in ("youtube", "soundcloud"):
             self.yt_table.set_results([])           # results of the other source don't apply
@@ -2751,14 +2815,100 @@ class AtomixBrowserPanels(QStackedWidget):
         self._search_source = key
         for k, b in self.src_btns.items():
             b.setChecked(k == key)
-        yt = key in ("youtube", "soundcloud")
+        yt = key in ("youtube", "soundcloud", "favonline")
         self.search_stack.setCurrentWidget(self.yt_table if yt else self.search_table)
+        if key == "favonline":
+            self.search_edit.setPlaceholderText("")
+            self._show_online_favorites()
+            return
         self.search_edit.setPlaceholderText(
             extra_string(self.lang, "ScHint" if key == "soundcloud" else "YtHint") if yt else "")
         self.lbl_yt_status.setText("" if not yt else (
             "" if youtube.available() else extra_string(self.lang, "YtMissing")))
         if not yt:
             self._run_search(self.search_edit.text())
+
+    # ---------- online favourites (starred online songs, optionally downloaded) ----------
+    def downloads_dir(self) -> str:
+        env = os.environ.get("AITOMIX_DOWNLOADS")
+        if env:
+            d = env
+        else:
+            base = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DocumentsLocation)                 or os.path.expanduser("~")
+            d = os.path.join(base, APP_NAME, "Descargas")
+        os.makedirs(d, exist_ok=True)
+        return d
+
+    def is_online_favorite(self, online: str) -> bool:
+        return any(f.get("path") == online for f in self.online_favorites)
+
+    def online_fav_entry(self, online: str):
+        return next((f for f in self.online_favorites if f.get("path") == online), None)
+
+    def toggle_online_favorite(self, online: str, title: str = "", author: str = "", duration: float = 0.0):
+        if not youtube.source_of(online):
+            return
+        ent = self.online_fav_entry(online)
+        if ent is not None:
+            self.online_favorites.remove(ent)
+        else:
+            self.online_favorites.append({"path": online, "title": title, "author": author,
+                                          "duration": float(duration or 0.0), "file": ""})
+        self.options_changed.emit()
+        if self._search_source == "favonline":
+            self._show_online_favorites()
+        elif self._search_source in ("youtube", "soundcloud"):
+            self.yt_table.set_results(self._yt_results)
+
+    def download_online(self, online: str, title: str = "", author: str = "", duration: float = 0.0):
+        if not youtube.source_of(online):
+            return
+        if self.online_fav_entry(online) is None:        # downloading also stars it
+            self.toggle_online_favorite(online, title, author, duration)
+        self.set_yt_status(extra_string(self.lang, "FavOnlineDownloading") % (title or online))
+        self._downloader.download(online)
+
+    def _on_download_progress(self, online: str, frac: float):
+        ent = self.online_fav_entry(online)
+        t = (ent or {}).get("title") or online
+        self.set_yt_status((extra_string(self.lang, "FavOnlineDownloading") % t) + f"  {int(frac * 100)}%")
+
+    def _on_download_done(self, online: str, file: str):
+        ent = self.online_fav_entry(online)
+        if ent is not None:
+            ent["file"] = file
+        folder = os.path.dirname(file)
+        if folder and folder not in self.favorites:
+            self.favorites.append(folder)
+            self._fill_favorites()
+        self.options_changed.emit()
+        if self._search_source == "favonline":
+            self._show_online_favorites()
+        self.set_yt_status(extra_string(self.lang, "FavOnlineSaved") % os.path.basename(file))
+
+    def _on_download_failed(self, online: str, kind: str):
+        self.set_yt_status(extra_string(self.lang, "FavOnlineErr"))
+
+    def _show_online_favorites(self):
+        class _Fav:
+            __slots__ = ("title", "author", "duration", "path", "url", "online_path", "file")
+        items = []
+        for f in self.online_favorites:
+            it = _Fav()
+            it.online_path = f.get("path", "")
+            it.title = f.get("title", "") or youtube.video_id(it.online_path)
+            it.author = f.get("author", "")
+            it.duration = float(f.get("duration", 0.0) or 0.0)
+            it.url = ""
+            fp = f.get("file", "")
+            it.file = fp if fp and os.path.isfile(fp) else ""
+            it.path = it.file or it.online_path
+            items.append(it)
+        self.yt_table.set_results(items)
+        if items:
+            self.set_yt_status(extra_string(self.lang, "FavOnlineHint") % len(items))
+        else:
+            self.set_yt_status(extra_string(self.lang, "FavOnlineEmpty"))
 
     def analyze_library(self):
         """BPM + key of every song in the library, in the background (lists fill in as it goes)."""
@@ -3481,6 +3631,7 @@ class AtomixBrowserPanels(QStackedWidget):
             "fx_slots": [c.effect for c in self.fx_cols],
             "playlist": list(self.playlist),
             "favorites": list(self.favorites),
+            "online_favorites": [dict(f) for f in self.online_favorites],
             "folders_width": self.folders_drawer.expanded_w,
             "playlist_width": self.playlist_drawer.expanded_w,
         }
@@ -3559,6 +3710,19 @@ class AtomixBrowserPanels(QStackedWidget):
             self._fill_favorites()
             if next((p for p in self.favorites if os.path.isdir(p)), None) != old_first:
                 self._open_start_folder()
+        ofs = s.get("online_favorites")
+        if isinstance(ofs, list):
+            self.online_favorites = []
+            for f in ofs:
+                if isinstance(f, dict) and youtube.source_of(f.get("path", "")):
+                    fp = f.get("file", "")
+                    self.online_favorites.append({
+                        "path": f["path"],
+                        "title": str(f.get("title", "") or ""),
+                        "author": str(f.get("author", "") or ""),
+                        "duration": float(f.get("duration", 0.0) or 0.0),
+                        "file": fp if isinstance(fp, str) and os.path.isfile(fp) else "",
+                    })
         self.apply_scratch_mode()
         self.retranslate()
 
@@ -3595,7 +3759,8 @@ class AtomixBrowserPanels(QStackedWidget):
         if getattr(self, "lists_root", None) is not None:
             self.lists_root.setText(0, extra_string(L, "MyLists"))
         for k, b in self.src_btns.items():
-            b.setText(extra_string(L, {"local": "SrcLocal", "youtube": "SrcYouTube"}.get(k, "SrcSoundCloud")))
+            b.setText(extra_string(L, {"local": "SrcLocal", "youtube": "SrcYouTube",
+                                       "favonline": "FavOnline"}.get(k, "SrcSoundCloud")))
         self.yt_table.lang = L
         self.yt_table.setHorizontalHeaderLabels([col("Title", "Título"), col("Author", "Autor"),
                                                  extra_string(L, "ColDuration")])

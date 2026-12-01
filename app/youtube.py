@@ -639,3 +639,102 @@ class Loader(QObject):
         if ev is not None:
             ev.set()
         self.pending.pop(chan, None)
+
+
+# ---------- Download to a real file (so online favourites are kept on disk) ----------
+def guess_ext(data: bytes) -> str:
+    """The right extension for the raw audio bytes that STORE holds (so FFmpeg and the
+    library recognise the downloaded file)."""
+    b = data[:16] if data else b""
+    if b[:4] == b"\x1a\x45\xdf\xa3":
+        return ".webm"                       # Matroska / WebM (Opus, Vorbis)
+    if b[4:8] == b"ftyp":
+        return ".m4a"                        # MP4 / M4A (AAC)
+    if b[:3] == b"ID3":
+        return ".mp3"
+    if b[:4] == b"OggS":
+        return ".ogg"
+    if len(b) >= 2 and b[0] == 0xFF:
+        if (b[1] & 0xF6) == 0xF0:            # ADTS AAC (0xFFF1 / 0xFFF9)
+            return ".aac"
+        if (b[1] & 0xE0) == 0xE0:            # MPEG audio frame sync
+            return ".mp3"
+    return ".m4a"                            # safe default for YouTube 'bestaudio'
+
+
+def _safe_name(s: str) -> str:
+    s = re.sub(r'[<>:"/\|?*\x00-\x1f]', "_", s or "").strip().strip(". ")
+    return s[:120] or "online"
+
+
+def download_to_file(path: str, dest_dir: str, progress=None, cancel: threading.Event | None = None) -> str:
+    """Saves a 'youtube:...' / 'soundcloud:...' song as a real audio file in dest_dir and
+    returns its path. Reuses the in-memory / disk cache, so a song already loaded is written
+    with no extra network traffic. Blocking: call from a thread."""
+    meta = fetch_path(path, progress, cancel)        # ensures the audio is in STORE (and disk cache)
+    item = STORE.get(store_key(path))
+    if item is None:
+        raise YouTubeError("failed", "no audio data")
+    data, _m = item
+    ext = guess_ext(data)
+    author = (meta.get("author") or "").strip()
+    title = (meta.get("title") or "online").strip()
+    name = _safe_name(f"{author} - {title}" if author else title)
+    os.makedirs(dest_dir, exist_ok=True)
+    dest = os.path.join(dest_dir, name + ext)
+    i = 2
+    while os.path.exists(dest):
+        try:
+            if os.path.getsize(dest) == len(data):
+                return dest                          # already downloaded
+        except OSError:
+            pass
+        dest = os.path.join(dest_dir, f"{name} ({i}){ext}")
+        i += 1
+    tmp = dest + ".part"
+    with open(tmp, "wb") as f:
+        f.write(data)
+    os.replace(tmp, dest)
+    return dest
+
+
+class Downloader(QObject):
+    """Downloads online songs to disk in background threads (one per song)."""
+
+    progress = Signal(str, float)        # online path, 0..1
+    done = Signal(str, str)              # online path, saved file
+    failed = Signal(str, str)            # online path, error kind
+
+    def __init__(self, dest_dir_fn, parent=None):
+        super().__init__(parent)
+        self._dest_dir_fn = dest_dir_fn
+        self._cancel: dict[str, threading.Event] = {}
+
+    def busy(self, path: str) -> bool:
+        ev = self._cancel.get(path)
+        return ev is not None and not ev.is_set()
+
+    def download(self, path: str):
+        old = self._cancel.get(path)
+        if old is not None:
+            old.set()
+        self._cancel[path] = cancel = threading.Event()
+        dest_dir = self._dest_dir_fn()
+
+        def run():
+            try:
+                f = download_to_file(path, dest_dir, lambda fr: self.progress.emit(path, fr), cancel)
+            except YouTubeError as e:
+                self._cancel.pop(path, None)
+                if e.kind != "cancelled":
+                    self.failed.emit(path, e.kind)
+                return
+            except Exception:
+                self._cancel.pop(path, None)
+                self.failed.emit(path, "failed")
+                return
+            self._cancel.pop(path, None)
+            if not cancel.is_set():
+                self.done.emit(path, f)
+
+        threading.Thread(target=run, daemon=True, name="yt-download").start()
