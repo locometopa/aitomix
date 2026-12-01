@@ -288,6 +288,17 @@ No guarda las canciones, ni los stems, ni el modelo de IA (se rehacen solos).
 
 ## 20. Opciones
 
+Las opciones están repartidas en tres columnas agrupadas por temas, con un título encima de
+cada grupo:
+
+- **Mezcla** y **AutoMix** (columna 1): scratch, tempo, pitch, crossfader, quantize y las ayudas
+  automáticas; debajo, el inicio, el fin, la duración y los stems del AutoMix.
+- **Audio** y **Ondas y Visual** (columna 2): ecualizador, modo EQ, stems IA y micrófono; debajo,
+  las ondas, los charts, las info-burbujas, el plugin visual y el skin.
+- **Online** y **Sistema** (columna 3): peticiones por móvil y música online; debajo, el sonido,
+  los atajos, el MIDI, la copia de seguridad, el historial, el manual, la seguridad, la multi
+  instancia y el idioma.
+
 | Opción | Para qué sirve |
 |---|---|
 | Scratch | Cómo responde el plato al ratón (activo, mantener, inactivo) |
@@ -356,6 +367,11 @@ Quantize, toda la rejilla y el tono, pads y modos de pad, filtro, stems, sirenas
 partir grabación, paneles y más.
 
 ## 22. Novedades por versión
+
+### 1.0.16
+- **Menú de opciones reorganizado**: las opciones se agrupan por temas bajo títulos de sección
+  (Mezcla, AutoMix, Audio, Ondas y Visual, Online, Sistema), así cada ajuste está donde lo
+  esperas y es más fácil de encontrar (apartado 20).
 
 ### 1.0.15
 - **Arranque sin canciones**: los platos empiezan vacíos (se quitaron las dos canciones de

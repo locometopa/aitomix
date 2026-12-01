@@ -663,6 +663,13 @@ _EXTRA_STRINGS = {
     "SuggestSame": {"Español": "mismo tono", "English": "same key", "Français": "même ton", "German": "gleiche Tonart"},
     "SuggestHarm": {"Español": "armónico", "English": "harmonic", "Français": "harmonique", "German": "harmonisch"},
     "OptManual": {"Español": "Manual...", "English": "Manual...", "Français": "Manuel...", "German": "Handbuch..."},
+    "OptHdrMix": {"Español": "MEZCLA", "English": "MIXING", "Français": "MIXAGE", "German": "MISCHEN"},
+    "OptHdrAutomix": {"Español": "AUTOMIX", "English": "AUTOMIX", "Français": "AUTOMIX", "German": "AUTOMIX"},
+    "OptHdrAudio": {"Español": "AUDIO", "English": "AUDIO", "Français": "AUDIO", "German": "AUDIO"},
+    "OptHdrVisual": {"Español": "ONDAS Y VISUAL", "English": "WAVES & VISUAL",
+                     "Français": "ONDES ET VISUEL", "German": "WELLEN & VISUELL"},
+    "OptHdrOnline": {"Español": "ONLINE", "English": "ONLINE", "Français": "EN LIGNE", "German": "ONLINE"},
+    "OptHdrSystem": {"Español": "SISTEMA", "English": "SYSTEM", "Français": "SYSTÈME", "German": "SYSTEM"},
     "OptBackup": {"Español": "Copia de seguridad...", "English": "Backup...", "Français": "Sauvegarde...",
                   "German": "Sicherung..."},
     "BackupInfo": {"Español": "Guarda en un .zip tus ajustes, atajos, listas, biblioteca, BPM, la memoria de cada canción "
@@ -3096,74 +3103,96 @@ class AtomixBrowserPanels(QStackedWidget):
 
         e = self.engine
         # (row key, <Options> name key, default name, value fn -> (key, default) | None, click handler, tooltip key)
-        col1 = [
-            ("scratch", "Scratch", "Scratch ", lambda: (self.opt_scratch, ""), self._cyc_scratch, "Scratch"),
-            ("master_tempo", "MasterTempo", "Master Tempo ", onoff(lambda: e.master_tempo), self._cyc_mtempo, "MasterTempo"),
-            ("pitch_range", "PitchRange", "Rango del Pitch ",
-             lambda: ("_8to8", ": -08% a +08%") if e.pitch_range < 0.2 else ("_34to34", ": -34% a +34%"), self._cyc_pitch, "PitchRange"),
-            ("crossfader", "Crossfader", "Crossfader ", lambda: (e.crossfader_mode, ""), self._cyc_xf, "Crossfader"),
-            ("quantize", None, "Quantize ", lambda: (None, ": " + extra_string(
+        # A bare string in a column is a section header (an extra-string key).
+        R = {
+            "scratch": ("scratch", "Scratch", "Scratch ", lambda: (self.opt_scratch, ""), self._cyc_scratch, "Scratch"),
+            "master_tempo": ("master_tempo", "MasterTempo", "Master Tempo ", onoff(lambda: e.master_tempo), self._cyc_mtempo, "MasterTempo"),
+            "pitch_range": ("pitch_range", "PitchRange", "Rango del Pitch ",
+                            lambda: ("_8to8", ": -08% a +08%") if e.pitch_range < 0.2 else ("_34to34", ": -34% a +34%"), self._cyc_pitch, "PitchRange"),
+            "crossfader": ("crossfader", "Crossfader", "Crossfader ", lambda: (e.crossfader_mode, ""), self._cyc_xf, "Crossfader"),
+            "quantize": ("quantize", None, "Quantize ", lambda: (None, ": " + extra_string(
                 self.lang, "StemsGpu" if self.opt_quantize else "StemsOff")), self._cyc_quantize, None),
-            ("auto_bpm", "AutoPitch", "Auto BPM ", onoff(lambda: e.auto_bpm), self._cyc_autobpm, "AutoPitch"),
-            ("auto_sync", "AutoSync", "Auto Sincronización ", onoff(lambda: e.auto_sync), self._cyc_autosync, "AutoBeat"),
-            ("auto_gain", "AutoLevel", "Auto Ganancia ", onoff(lambda: e.auto_gain), self._cyc_autogain, "AutoLevel"),
-            ("auto_reset", "AutoReset", "Auto Pitch-Reset ", onoff(lambda: e.auto_pitch_reset), self._cyc_autoreset, "AutoPitchReset"),
-            ("mix_start", "MixStart", "Inicio del AutoMix ", lambda: (self.opt_mix_start, ""), self._cyc_mixstart, "MixStart"),
-            ("mix_end", "MixEnd", "Fin del AutoMix ", lambda: (self.opt_mix_end, ""), self._cyc_mixend, "MixEnd"),
-            ("mix_len", "MixLength", "Duración del Mix ", self._mixlen_key, self._cyc_mixlen, "MixLength"),
-        ]
-        col2 = [
-            ("eq", "Equalizer", "Ecualizador ", onoff(lambda: e.eq_enabled), self._cyc_eq, "Equalizer"),
-            ("eq_mode", None, "Modo EQ ", lambda: (None, ": " + extra_string(
+            "auto_bpm": ("auto_bpm", "AutoPitch", "Auto BPM ", onoff(lambda: e.auto_bpm), self._cyc_autobpm, "AutoPitch"),
+            "auto_sync": ("auto_sync", "AutoSync", "Auto Sincronización ", onoff(lambda: e.auto_sync), self._cyc_autosync, "AutoBeat"),
+            "auto_gain": ("auto_gain", "AutoLevel", "Auto Ganancia ", onoff(lambda: e.auto_gain), self._cyc_autogain, "AutoLevel"),
+            "auto_reset": ("auto_reset", "AutoReset", "Auto Pitch-Reset ", onoff(lambda: e.auto_pitch_reset), self._cyc_autoreset, "AutoPitchReset"),
+            "mix_start": ("mix_start", "MixStart", "Inicio del AutoMix ", lambda: (self.opt_mix_start, ""), self._cyc_mixstart, "MixStart"),
+            "mix_end": ("mix_end", "MixEnd", "Fin del AutoMix ", lambda: (self.opt_mix_end, ""), self._cyc_mixend, "MixEnd"),
+            "mix_len": ("mix_len", "MixLength", "Duración del Mix ", self._mixlen_key, self._cyc_mixlen, "MixLength"),
+            "am_stems": ("am_stems", None, "AutoMix con stems ", lambda: (None, ": " + extra_string(
+                self.lang, "StemsGpu" if e.automix_stems else "StemsOff")), self._cyc_am_stems, None),
+            "eq": ("eq", "Equalizer", "Ecualizador ", onoff(lambda: e.eq_enabled), self._cyc_eq, "Equalizer"),
+            "eq_mode": ("eq_mode", None, "Modo EQ ", lambda: (None, ": " + extra_string(
                 self.lang, "EqModeStems" if self.opt_eq_mode == "stems" else "EqModeNormal")), self._cyc_eq_mode, None),
-            ("ai_stems", None, "Stems IA ", lambda: (None, ": " + extra_string(
+            "ai_stems": ("ai_stems", None, "Stems IA ", lambda: (None, ": " + extra_string(
                 self.lang, {"gpu": "StemsGpu", "cpu": "StemsCpu"}.get(self.opt_ai_stems, "StemsOff"))
                 + self._ai_device_suffix()), self._cyc_ai_stems, None),
-            ("am_stems", None, "AutoMix con stems ", lambda: (None, ": " + extra_string(
-                self.lang, "StemsGpu" if e.automix_stems else "StemsOff")), self._cyc_am_stems, None),
-            ("waveform", None, "Ondas ", lambda: (None, ": " + extra_string(
-                self.lang, "WaveModern" if self.opt_waveform == "modern" else "WaveClassic")), self._cyc_waveform, None),
-            ("wave_size", None, "Tamaño de la onda ", lambda: (None, ": " + extra_string(
-                self.lang, {"small": "WaveSmall", "medium": "WaveMedium"}.get(self.opt_wave_size, "WaveLarge"))),
-             self._cyc_wave_size, None),
-            ("wave_shape", None, "Forma de la onda ", lambda: (None, ": " + extra_string(
-                self.lang, {"bars": "WaveBars", "outline": "WaveOutline", "halves": "WaveHalves"}.get(
-                    self.opt_wave_shape, "WaveFilled"))), self._cyc_wave_shape, None),
-            ("charts", "Charts", "Charts ", onoff(lambda: self.opt_charts), self._cyc_charts, "Charts"),
-            ("tooltips", "ToolTip", "Info-Burbujas ", onoff(lambda: self.opt_tooltips), self._cyc_tooltips, "ToolTip"),
-            ("security", "Security", "Seguridad ", lambda: (self.opt_security, ""), self._cyc_security, "Security"),
-            ("multi", "MultiInstance", "Multi Instancia ", onoff(lambda: self.opt_multi_instance), self._cyc_multi, "MultiInstance"),
-        ]
-        col3 = [
-            ("requests", None, "Peticiones por móvil ", lambda: (None, ": " + extra_string(
-                self.lang, "StemsGpu" if self.opt_requests else "StemsOff")), self._cyc_requests, None),
-            ("youtube", None, "YouTube ", lambda: (None, ": " + extra_string(
-                self.lang, "StemsGpu" if self.opt_youtube else "StemsOff")), self._cyc_youtube, None),
-            ("mic", None, "Micrófono ", lambda: (None, ": " + extra_string(
+            "mic": ("mic", None, "Micrófono ", lambda: (None, ": " + extra_string(
                 self.lang, {"talk": "MicTalk", "mix": "MicMix"}.get(self.opt_mic, "StemsOff"))),
                 self._cyc_mic, "MicTip"),
-            ("sound", "SoundConfig", "Configuración del Sonido...", None, self._open_sound_dialog, "SoundCard"),
-            ("skin", "Skins", "Cambiar Skin...", None, self._open_skin_dialog, "Skin"),
-            ("visuals", "Visuals", "Seleccionar Plugin Visual...", None, self._open_visuals_dialog, "Visuals"),
-            ("shortcuts", "Shortcuts", "Atajos de Teclado...", None, self._open_shortcuts_dialog, "Shortcuts"),
-            ("midi", None, "Controlador MIDI...", None, self._open_midi_dialog, None),
-            ("backup", None, "Copia de seguridad...", None, self._open_backup_dialog, None),
-            ("manual", None, "Manual...", None, self._open_manual, None),
-            ("history", "History", "Historial...", None, self._save_history_dialog, "History"),
-            ("language", None, "Language", lambda: (None, f": {self.lang.lang_name}"), self._cyc_language, None),
-            *([("updates", None, "Updates...", None, self.check_updates_requested.emit, None)] if UPDATE_REPO else []),
-        ]
+            "waveform": ("waveform", None, "Ondas ", lambda: (None, ": " + extra_string(
+                self.lang, "WaveModern" if self.opt_waveform == "modern" else "WaveClassic")), self._cyc_waveform, None),
+            "wave_size": ("wave_size", None, "Tamaño de la onda ", lambda: (None, ": " + extra_string(
+                self.lang, {"small": "WaveSmall", "medium": "WaveMedium"}.get(self.opt_wave_size, "WaveLarge"))),
+                self._cyc_wave_size, None),
+            "wave_shape": ("wave_shape", None, "Forma de la onda ", lambda: (None, ": " + extra_string(
+                self.lang, {"bars": "WaveBars", "outline": "WaveOutline", "halves": "WaveHalves"}.get(
+                    self.opt_wave_shape, "WaveFilled"))), self._cyc_wave_shape, None),
+            "charts": ("charts", "Charts", "Charts ", onoff(lambda: self.opt_charts), self._cyc_charts, "Charts"),
+            "tooltips": ("tooltips", "ToolTip", "Info-Burbujas ", onoff(lambda: self.opt_tooltips), self._cyc_tooltips, "ToolTip"),
+            "visuals": ("visuals", "Visuals", "Seleccionar Plugin Visual...", None, self._open_visuals_dialog, "Visuals"),
+            "skin": ("skin", "Skins", "Cambiar Skin...", None, self._open_skin_dialog, "Skin"),
+            "requests": ("requests", None, "Peticiones por móvil ", lambda: (None, ": " + extra_string(
+                self.lang, "StemsGpu" if self.opt_requests else "StemsOff")), self._cyc_requests, None),
+            "youtube": ("youtube", None, "YouTube ", lambda: (None, ": " + extra_string(
+                self.lang, "StemsGpu" if self.opt_youtube else "StemsOff")), self._cyc_youtube, None),
+            "sound": ("sound", "SoundConfig", "Configuración del Sonido...", None, self._open_sound_dialog, "SoundCard"),
+            "shortcuts": ("shortcuts", "Shortcuts", "Atajos de Teclado...", None, self._open_shortcuts_dialog, "Shortcuts"),
+            "midi": ("midi", None, "Controlador MIDI...", None, self._open_midi_dialog, None),
+            "backup": ("backup", None, "Copia de seguridad...", None, self._open_backup_dialog, None),
+            "history": ("history", "History", "Historial...", None, self._save_history_dialog, "History"),
+            "manual": ("manual", None, "Manual...", None, self._open_manual, None),
+            "security": ("security", "Security", "Seguridad ", lambda: (self.opt_security, ""), self._cyc_security, "Security"),
+            "multi": ("multi", "MultiInstance", "Multi Instancia ", onoff(lambda: self.opt_multi_instance), self._cyc_multi, "MultiInstance"),
+            "language": ("language", None, "Language", lambda: (None, f": {self.lang.lang_name}"), self._cyc_language, None),
+        }
+        if UPDATE_REPO:
+            R["updates"] = ("updates", None, "Updates...", None, self.check_updates_requested.emit, None)
+
+        col1 = ["OptHdrMix", R["scratch"], R["master_tempo"], R["pitch_range"], R["crossfader"],
+                R["quantize"], R["auto_bpm"], R["auto_sync"], R["auto_gain"], R["auto_reset"],
+                "OptHdrAutomix", R["mix_start"], R["mix_end"], R["mix_len"], R["am_stems"]]
+        col2 = ["OptHdrAudio", R["eq"], R["eq_mode"], R["ai_stems"], R["mic"],
+                "OptHdrVisual", R["waveform"], R["wave_size"], R["wave_shape"], R["charts"],
+                R["tooltips"], R["visuals"], R["skin"]]
+        col3 = ["OptHdrOnline", R["requests"], R["youtube"],
+                "OptHdrSystem", R["sound"], R["shortcuts"], R["midi"], R["backup"], R["history"],
+                R["manual"], R["security"], R["multi"], R["language"]]
+        if UPDATE_REPO:
+            col3.append(R["updates"])
 
         self._opt_rows: dict[str, ClickableOptionRow] = {}
         self._opt_defs: dict[str, tuple] = {}
         self._opt_columns: list[list[str]] = []
-        for items, top_pad in [(col1, 0), (col2, 0), (col3, 0)]:
+        self._opt_headers: dict[str, QLabel] = {}
+        for items in [col1, col2, col3]:
             v = QVBoxLayout()
             v.setSpacing(2)
-            if top_pad:
-                v.addSpacing(top_pad)
             keys = []
-            for key, name_key, name_def, val_fn, cb, tt_key in items:
+            first_hdr = True
+            for item in items:
+                if isinstance(item, str):  # section header
+                    if not first_hdr:
+                        v.addSpacing(8)
+                    first_hdr = False
+                    hdr = QLabel(extra_string(self.lang, item))
+                    hdr.setStyleSheet("background: transparent; color: #8A8AC8; font-family: Tahoma; "
+                                      "font-size: 10px; font-weight: bold; letter-spacing: 1px;")
+                    self._opt_headers[item] = hdr
+                    v.addWidget(hdr)
+                    v.addSpacing(1)
+                    continue
+                key, name_key, name_def, val_fn, cb, tt_key = item
                 row = ClickableOptionRow(name_def.strip(), ": -" if val_fn else "", name_w=100)
                 if val_fn:
                     row.clicked.connect(lambda c=cb, k=key: (c(), self._refresh_option_row(k)))
@@ -3223,6 +3252,8 @@ class AtomixBrowserPanels(QStackedWidget):
     def _refresh_all_options(self):
         for key in self._opt_rows:
             self._refresh_option_row(key)
+        for hkey, hdr in getattr(self, "_opt_headers", {}).items():
+            hdr.setText(extra_string(self.lang, hkey))
         for keys in self._opt_columns:
             _fit_name_width([self._opt_rows[k] for k in keys if self._opt_defs[k][2] is not None])
 
