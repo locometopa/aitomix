@@ -126,6 +126,24 @@ _st = P.get_settings()
 P.online_favorites = []
 P.apply_settings(_st)
 ok(P.is_online_favorite(_op) and P.online_fav_entry(_op)["file"] == _ent["file"], "online favourites survive save/restore")
+# a downloaded favourite drags as a file URL; an online one as a 'youtube:' text path
+P.set_search_source("favonline")
+_rowd = next(r for r in range(P.yt_table.rowCount()) if P.yt_table.item(r, 0).data(Qt.ItemDataRole.UserRole + 2) == _op)
+_md = P.yt_table._drag_mime(P.yt_table.item(_rowd, 0).data(Qt.ItemDataRole.UserRole))
+ok(_md.hasUrls() and os.path.normpath(_md.urls()[0].toLocalFile()) == os.path.normpath(_ent["file"]),
+   "a downloaded favourite drags to a deck as a file URL")
+ok("#38d39f" in P.yt_table.item(_rowd, 0).foreground().color().name().lower(), "the downloaded favourite is marked (green)")
+_mo = P.yt_table._drag_mime("youtube:FAVTEST0001")
+ok(not _mo.hasUrls() and _mo.text() == "youtube:FAVTEST0001", "a not-downloaded favourite drags as a 'youtube:' path")
+# downloads folder: an in-app choice overrides the env var and is saved with the settings
+import tempfile as _tf
+ok("downloads" in P._opt_rows, "Opciones has a 'Carpeta de Descargas...' row")
+_newdir = _tf.mkdtemp(prefix="aitomix_dldir_")
+P.download_dir_user = _newdir
+ok(P.downloads_dir() == _newdir, "the chosen downloads folder is used, over the env var")
+_st2 = P.get_settings(); P.download_dir_user = ""; P.apply_settings(_st2)
+ok(P.download_dir_user == _newdir, "the downloads folder is saved with the settings")
+P.download_dir_user = ""
 P.toggle_online_favorite(_op)
 ok(not P.is_online_favorite(_op), "un-starring removes it from the favourites")
 P.set_search_source("local")

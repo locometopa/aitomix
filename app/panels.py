@@ -664,6 +664,10 @@ _EXTRA_STRINGS = {
     "SuggestHarm": {"Español": "armónico", "English": "harmonic", "Français": "harmonique", "German": "harmonisch"},
     "OptManual": {"Español": "Manual...", "English": "Manual...", "Français": "Manuel...", "German": "Handbuch..."},
     "OptHdrMix": {"Español": "MEZCLA", "English": "MIXING", "Français": "MIXAGE", "German": "MISCHEN"},
+    "OptDownloads": {"Español": "Carpeta de Descargas...", "English": "Downloads folder...",
+                     "Français": "Dossier de téléchargements...", "German": "Download-Ordner..."},
+    "DownloadsSet": {"Español": "Carpeta de descargas: %s", "English": "Downloads folder: %s",
+                     "Français": "Dossier de téléchargements : %s", "German": "Download-Ordner: %s"},
     "OptHdrAutomix": {"Español": "AUTOMIX", "English": "AUTOMIX", "Français": "AUTOMIX", "German": "AUTOMIX"},
     "OptHdrAudio": {"Español": "AUDIO", "English": "AUDIO", "Français": "AUDIO", "German": "AUDIO"},
     "OptHdrVisual": {"Español": "ONDAS Y VISUAL", "English": "WAVES & VISUAL",
@@ -1857,21 +1861,33 @@ class YouTubeTable(DraggableTrackTable):
             it0.setData(Qt.ItemDataRole.UserRole + 1, getattr(res, "url", ""))
             it0.setData(Qt.ItemDataRole.UserRole + 2, online)
             it0.setData(Qt.ItemDataRole.UserRole + 3, (res.title, res.author, float(res.duration or 0.0)))
-            it0.setToolTip(f"{res.author} - {res.title}")
+            if file:
+                it0.setForeground(QColor("#38D39F"))     # downloaded: a real file on disk
+            tip = f"{res.author} - {res.title}"
+            if P is not None and P.is_online_favorite(online):
+                tip += "\n" + extra_string(self.lang, "FavOnlineMark" if file else "FavOnline")
+            it0.setToolTip(tip)
             self.setItem(r, 0, it0)
             self.setItem(r, 1, QTableWidgetItem(res.author))
             it2 = QTableWidgetItem(youtube.fmt_duration(res.duration))
             it2.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
             self.setItem(r, 2, it2)
 
+    def _drag_mime(self, path: str) -> QMimeData:
+        mime = QMimeData()
+        if youtube.source_of(path):
+            mime.setText(path)                        # online "youtube:<id>": load from memory
+        else:
+            mime.setUrls([QUrl.fromLocalFile(path)])  # a downloaded favourite: a real file
+            mime.setText(path)
+        return mime
+
     def startDrag(self, supportedActions):
         path = self._selected_path()
         if not path:
             return
         drag = QDrag(self)
-        mime = QMimeData()
-        mime.setText(path)               # "youtube:<id>": the window loads it from memory
-        drag.setMimeData(mime)
+        drag.setMimeData(self._drag_mime(path))
         drag.exec(Qt.DropAction.CopyAction)
 
     def _on_context_menu(self, pos):
@@ -1942,6 +1958,7 @@ class AtomixBrowserPanels(QStackedWidget):
         self.all_indexed_tracks: list[str] = []
         self.scanned_tracks: list[str] = []   # songs found by "Escanear Discos Duros" (library.json)
         self.favorites: list[str] = [os.path.join(assets_dir, "Sample Songs")]
+        self.download_dir_user = ""              # Opciones: custom downloads folder ("" = default)
         self.online_favorites: list[dict] = []   # starred online songs: {path,title,author,duration,file}
         self._downloader = youtube.Downloader(self.downloads_dir, self)
         self._downloader.progress.connect(self._on_download_progress)
@@ -2829,15 +2846,26 @@ class AtomixBrowserPanels(QStackedWidget):
             self._run_search(self.search_edit.text())
 
     # ---------- online favourites (starred online songs, optionally downloaded) ----------
+    def _default_downloads_dir(self) -> str:
+        base = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DocumentsLocation)
+        return os.path.join(base or os.path.expanduser("~"), APP_NAME, "Descargas")
+
     def downloads_dir(self) -> str:
-        env = os.environ.get("AITOMIX_DOWNLOADS")
-        if env:
-            d = env
-        else:
-            base = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DocumentsLocation)                 or os.path.expanduser("~")
-            d = os.path.join(base, APP_NAME, "Descargas")
-        os.makedirs(d, exist_ok=True)
+        d = self.download_dir_user or os.environ.get("AITOMIX_DOWNLOADS") or self._default_downloads_dir()
+        try:
+            os.makedirs(d, exist_ok=True)
+        except OSError:
+            d = self._default_downloads_dir()
+            os.makedirs(d, exist_ok=True)
         return d
+
+    def _open_downloads_dialog(self):
+        cur = self.downloads_dir()
+        d = QFileDialog.getExistingDirectory(self.window(), extra_string(self.lang, "OptDownloads").rstrip("."), cur)
+        if d:
+            self.download_dir_user = d
+            self.options_changed.emit()
+            self.set_yt_status(extra_string(self.lang, "DownloadsSet") % d)
 
     def is_online_favorite(self, online: str) -> bool:
         return any(f.get("path") == online for f in self.online_favorites)
@@ -3300,6 +3328,7 @@ class AtomixBrowserPanels(QStackedWidget):
             "shortcuts": ("shortcuts", "Shortcuts", "Atajos de Teclado...", None, self._open_shortcuts_dialog, "Shortcuts"),
             "midi": ("midi", None, "Controlador MIDI...", None, self._open_midi_dialog, None),
             "backup": ("backup", None, "Copia de seguridad...", None, self._open_backup_dialog, None),
+            "downloads": ("downloads", None, "Carpeta de Descargas...", None, self._open_downloads_dialog, None),
             "history": ("history", "History", "Historial...", None, self._save_history_dialog, "History"),
             "manual": ("manual", None, "Manual...", None, self._open_manual, None),
             "security": ("security", "Security", "Seguridad ", lambda: (self.opt_security, ""), self._cyc_security, "Security"),
@@ -3316,7 +3345,7 @@ class AtomixBrowserPanels(QStackedWidget):
                 "OptHdrVisual", R["waveform"], R["wave_size"], R["wave_shape"], R["charts"],
                 R["tooltips"], R["visuals"], R["skin"]]
         col3 = ["OptHdrOnline", R["requests"], R["youtube"],
-                "OptHdrSystem", R["sound"], R["shortcuts"], R["midi"], R["backup"], R["history"],
+                "OptHdrSystem", R["sound"], R["shortcuts"], R["midi"], R["backup"], R["downloads"], R["history"],
                 R["manual"], R["security"], R["multi"], R["language"]]
         if UPDATE_REPO:
             col3.append(R["updates"])
@@ -3382,7 +3411,7 @@ class AtomixBrowserPanels(QStackedWidget):
                        "youtube": "OptYouTube", "midi": "OptMidi", "wave_size": "OptWaveSize",
                        "wave_shape": "OptWaveShape", "eq_mode": "OptEqMode", "am_stems": "OptAmStems",
                        "quantize": "OptQuantize", "requests": "OptRequests",
-                       "backup": "OptBackup", "manual": "OptManual"}
+                       "backup": "OptBackup", "manual": "OptManual", "downloads": "OptDownloads"}
         name = self.lang.get("Options", name_key, name_def) if name_key else (
             extra_string(self.lang, extra_names[key]) if key in extra_names else name_def)
         row.setName(name.strip())
@@ -3632,6 +3661,7 @@ class AtomixBrowserPanels(QStackedWidget):
             "playlist": list(self.playlist),
             "favorites": list(self.favorites),
             "online_favorites": [dict(f) for f in self.online_favorites],
+            "download_dir": self.download_dir_user,
             "folders_width": self.folders_drawer.expanded_w,
             "playlist_width": self.playlist_drawer.expanded_w,
         }
@@ -3723,6 +3753,8 @@ class AtomixBrowserPanels(QStackedWidget):
                         "duration": float(f.get("duration", 0.0) or 0.0),
                         "file": fp if isinstance(fp, str) and os.path.isfile(fp) else "",
                     })
+        if isinstance(s.get("download_dir"), str):
+            self.download_dir_user = s["download_dir"]
         self.apply_scratch_mode()
         self.retranslate()
 

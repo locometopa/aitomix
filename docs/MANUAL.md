@@ -211,14 +211,18 @@ doble clic = valor inicial. Teclas **Q / W / E** = encender/apagar los efectos 1
   próxima vez que pidas esa canción, incluso tras reiniciar o sin conexión, **carga al instante**
   y sin volver a descargar.
 - En SoundCloud se descartan los avances de 30 s de las canciones de pago.
-- **Favoritas online**: clic derecho sobre un resultado → *Añadir a Favoritas online* (★). El botón
-  **★ Favoritas** de Buscar las lista todas juntas, así las tienes a mano sin volver a buscar;
-  doble clic o arrástralas a un plato.
-- **Descargar al disco**: clic derecho sobre una favorita (o cualquier resultado) → *Descargar al
-  disco*. Guarda la canción como un archivo real en `Documentos\AITOMIX\Descargas` (carpeta que se
-  crea sola y se añade a *Favoritos*), así la tienes para siempre, sin conexión y con carga
-  instantánea. Eliges tú cuáles descargar; las descargadas se marcan con ✓ y se cargan ya desde el
-  archivo. Puedes cambiar la carpeta con la variable de entorno `AITOMIX_DOWNLOADS`.
+- **Favoritas online** (solo un marcador): clic derecho sobre un resultado → *Añadir a Favoritas
+  online* (★). El botón **★ Favoritas** de Buscar las lista todas juntas, así las tienes a mano sin
+  volver a buscar; doble clic o **arrástralas** a un plato. Marcar como favorita **no** descarga
+  nada: la canción se sigue trayendo de internet (o de la caché) al cargarla.
+- **Descargar al disco** (guarda el archivo): clic derecho sobre una favorita (o cualquier
+  resultado) → *Descargar al disco*. Guarda la canción como un archivo real en la carpeta de
+  descargas (por defecto `Documentos\AITOMIX\Descargas`, que se crea sola y se añade a
+  *Favoritos*), así la tienes para siempre, sin conexión y con carga instantánea. Eliges tú cuáles
+  descargar. En la lista de **★ Favoritas** las descargadas salen en **verde con ✓** (y se cargan ya
+  desde el archivo) y las que solo están marcadas salen con ★.
+- **Cambiar la carpeta de descargas**: *Opciones → Carpeta de Descargas...* y elige la carpeta.
+  (También funciona la variable de entorno `AITOMIX_DOWNLOADS`.)
 - Si una búsqueda falla, AITOMIX se actualiza solo la herramienta de descarga (yt-dlp).
 - Es para uso personal: sacar el audio de YouTube va contra sus condiciones.
 
@@ -304,8 +308,8 @@ cada grupo:
 - **Audio** y **Ondas y Visual** (columna 2): ecualizador, modo EQ, stems IA y micrófono; debajo,
   las ondas, los charts, las info-burbujas, el plugin visual y el skin.
 - **Online** y **Sistema** (columna 3): peticiones por móvil y música online; debajo, el sonido,
-  los atajos, el MIDI, la copia de seguridad, el historial, el manual, la seguridad, la multi
-  instancia y el idioma.
+  los atajos, el MIDI, la copia de seguridad, el historial, el manual, la **carpeta de descargas**, la
+  seguridad, la multi instancia y el idioma.
 
 | Opción | Para qué sirve |
 |---|---|
@@ -333,6 +337,7 @@ cada grupo:
 | Atajos de Teclado... | Cambiar cualquier atajo (apartado 21) |
 | Controlador MIDI... | Apartado 17 |
 | Copia de seguridad... | Apartado 19 |
+| Carpeta de Descargas... | Dónde se guardan las canciones online descargadas (apartado 12) |
 | Historial... | Guarda la lista de canciones que han sonado |
 | Manual... | Este manual |
 | Language | Idioma (Español, English, Français, German) |
@@ -375,6 +380,14 @@ Quantize, toda la rejilla y el tono, pads y modos de pad, filtro, stems, sirenas
 partir grabación, paneles y más.
 
 ## 22. Novedades por versión
+
+### 1.0.19
+- **Arrastrar favoritas descargadas**: ya puedes arrastrar a un plato una canción descargada desde
+  la lista de ★ Favoritas (antes solo con doble clic).
+- **Se ve cuál está descargada**: en ★ Favoritas las descargadas aparecen en verde con ✓ y las que
+  solo están marcadas con ★.
+- **Carpeta de descargas en el menú**: *Opciones → Carpeta de Descargas...* para elegir dónde se
+  guardan, sin tocar variables de entorno (apartado 12).
 
 ### 1.0.18
 - **Favoritas online y descargas**: marca canciones de YouTube/SoundCloud como favoritas (★) y
