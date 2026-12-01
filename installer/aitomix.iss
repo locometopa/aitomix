@@ -53,14 +53,18 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 [InstallDelete]
 ; Remove the previous build's runtime first, so files dropped between versions don't linger
 Type: filesandordirs; Name: "{app}\_internal"
+; Older installers put the shortcut in a Start-menu subfolder; drop it so only the new one remains
+Type: filesandordirs; Name: "{autoprograms}\{#MyAppName}"
 
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExe}"
-Name: "{group}\{cm:UninstallProgram,{#MyAppName}}"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExe}"; Tasks: desktopicon
+; Start menu: a single shortcut directly under Programs, so AITOMIX shows in the Windows
+; Start menu / "All apps" list (and can be pinned). AppUserModelID matches the one the app
+; sets at runtime, so the pinned/taskbar icon groups with the running window.
+Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExe}"; WorkingDir: "{app}"; IconFilename: "{app}\{#MyAppExe}"; Comment: "{#MyAppName}"; AppUserModelID: "AITOMIX.DJ"
+Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExe}"; WorkingDir: "{app}"; IconFilename: "{app}\{#MyAppExe}"; AppUserModelID: "AITOMIX.DJ"; Tasks: desktopicon
 
 [Run]
 ; Interactive install: optional "Launch AITOMIX" checkbox. Silent update (from the app): relaunch it.

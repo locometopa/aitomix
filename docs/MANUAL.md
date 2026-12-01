@@ -368,6 +368,14 @@ partir grabación, paneles y más.
 
 ## 22. Novedades por versión
 
+### 1.0.17
+- **Icono nuevo**: el programa estrena un icono más moderno (vinilo con botón de play sobre
+  azulejo oscuro), que se ve igual en la ventana, la barra de tareas y el menú inicio.
+- **Acceso directo en el menú inicio**: al instalar, AITOMIX aparece directamente en el menú
+  inicio de Windows (y se puede anclar), además del acceso opcional en el escritorio.
+- **Sirena con final más suave**: al soltar la sirena, el eco se apaga durante algo más de
+  tiempo y se desvanece poco a poco en vez de cortarse de golpe (apartado 9).
+
 ### 1.0.16
 - **Menú de opciones reorganizado**: las opciones se agrupan por temas bajo títulos de sección
   (Mezcla, AutoMix, Audio, Ondas y Visual, Online, Sistema), así cada ajuste está donde lo

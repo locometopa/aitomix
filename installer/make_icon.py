@@ -1,27 +1,64 @@
-"""Generates installer/aitomix.ico (multi-size) — a vinyl disc with the AITOMIX colours."""
+"""Generates installer/aitomix.ico (multi-size): a modern rounded tile with a vinyl disc
+in the AITOMIX colours (navy / lavender / yellow). Run: python make_icon.py [out.ico]"""
 import os
 import sys
 
-from PIL import Image, ImageDraw, ImageFont
+import numpy as np
+from PIL import Image, ImageDraw
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+
+NAVY_TOP = (40, 40, 96)
+NAVY_BOT = (18, 18, 46)
+LAVENDER = (149, 157, 201)
+YELLOW = (255, 214, 0)
+DISC = (20, 20, 42)
+GROOVE = (54, 54, 128)
+
+
+def _rounded_mask(s: int, radius: int) -> Image.Image:
+    m = Image.new("L", (s, s), 0)
+    ImageDraw.Draw(m).rounded_rectangle((0, 0, s - 1, s - 1), radius=radius, fill=255)
+    return m
+
+
+def _vgradient(s: int, top, bot) -> Image.Image:
+    t = np.linspace(0.0, 1.0, s)[:, None]
+    arr = np.zeros((s, s, 3), np.uint8)
+    for i in range(3):
+        arr[..., i] = (top[i] + (bot[i] - top[i]) * t).astype(np.uint8)
+    return Image.fromarray(arr, "RGB")
 
 
 def disc(size: int) -> Image.Image:
     s = size * 4  # supersample, then downscale for smooth edges
+    # rounded tile with a vertical gradient background
+    tile = _vgradient(s, NAVY_TOP, NAVY_BOT).convert("RGBA")
+    tile.putalpha(_rounded_mask(s, int(s * 0.22)))
     im = Image.new("RGBA", (s, s), (0, 0, 0, 0))
+    im.alpha_composite(tile)
     d = ImageDraw.Draw(im)
-    d.ellipse((0, 0, s - 1, s - 1), fill=(24, 24, 58, 255), outline=(149, 157, 201, 255), width=max(4, s // 40))
-    for r in range(int(s * 0.46), int(s * 0.2), -max(2, s // 28)):  # grooves
-        c = s // 2
-        d.ellipse((c - r, c - r, c + r, c + r), outline=(53, 53, 147, 255), width=max(1, s // 160))
-    c, r = s // 2, int(s * 0.2)
-    d.ellipse((c - r, c - r, c + r, c + r), fill=(255, 214, 0, 255))  # label
-    try:
-        font = ImageFont.truetype("arialbd.ttf", int(s * 0.17))
-    except OSError:
-        font = ImageFont.load_default()
-    d.text((c, c), "AX", fill=(24, 24, 58, 255), font=font, anchor="mm")
+    # soft inner border highlight
+    d.rounded_rectangle((int(s * 0.03), int(s * 0.03), s - int(s * 0.03), s - int(s * 0.03)),
+                        radius=int(s * 0.19), outline=(*LAVENDER, 90), width=max(2, s // 128))
+
+    c = s // 2
+    rd = int(s * 0.37)
+    # vinyl disc
+    d.ellipse((c - rd, c - rd, c + rd, c + rd), fill=(*DISC, 255), outline=(*LAVENDER, 255), width=max(3, s // 48))
+    for r in range(int(rd * 0.93), int(s * 0.19), -max(3, s // 26)):  # grooves
+        d.ellipse((c - r, c - r, c + r, c + r), outline=(*GROOVE, 255), width=max(1, s // 190))
+    # glossy sheen (top-left quarter), masked to the disc
+    gloss = Image.new("RGBA", (s, s), (0, 0, 0, 0))
+    gd = ImageDraw.Draw(gloss)
+    gd.pieslice((c - rd, c - rd, c + rd, c + rd), 190, 320, fill=(255, 255, 255, 46))
+    im.alpha_composite(gloss)
+    # yellow label with a play triangle (inscribed so it reads as a media/DJ icon)
+    rl = int(s * 0.175)
+    d.ellipse((c - rl, c - rl, c + rl, c + rl), fill=(*YELLOW, 255))
+    h = int(rl * 0.50)
+    xl, xr = c - int(rl * 0.30), c + int(rl * 0.46)
+    d.polygon([(xl, c - h), (xl, c + h), (xr, c)], fill=(*NAVY_BOT, 255))
     return im.resize((size, size), Image.LANCZOS)
 
 

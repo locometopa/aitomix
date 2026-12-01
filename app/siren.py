@@ -89,6 +89,7 @@ class DubSiren:
         self._buf = np.zeros(SR * 2, dtype=np.float32)
         self._w = 0
         self._tail = 0                     # frames of echo left after the release
+        self._tail_total = 0               # the tail length at release (for the fade-out)
         self._motor = 0.0                  # raid siren: rotor speed 0..1
         self._swell = 0.0
         self._rng = np.random.default_rng(7)
@@ -258,9 +259,18 @@ class DubSiren:
         self._buf[w] = y
         self._w = int((self._w + frames) % L)
         if active:
-            self._tail = int(SR * (0.5 + 6.0 * self.echo))
+            # Ring-out after the button is released: give it a longer tail so it fades away
+            # instead of cutting off (more tail the more echo is dialled in).
+            self._tail = int(SR * (0.9 + 9.0 * self.echo))
+            self._tail_total = self._tail
         else:
+            prev = self._tail
             self._tail = max(0, self._tail - frames)
+            # Fade the last stretch smoothly down to silence (no abrupt stop / click).
+            fade = min(int(0.6 * SR), getattr(self, "_tail_total", prev) or 1)
+            if prev <= fade:
+                g0, g1 = prev / fade, self._tail / fade
+                y = y * np.linspace(g0, g1, frames, endpoint=False)
             if self._tail == 0:
                 self._buf[:] = 0.0
         out = (y * (VOLUME_GAIN * self.volume)).astype(np.float32)
