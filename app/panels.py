@@ -158,6 +158,9 @@ class BpmAnalyzer(QObject):
         self._cache: dict[str, dict] = {}
         self._pending: collections.deque[str] = collections.deque()
         self._queued: set[str] = set()
+        # "Analizar todo": full analysis (the whole song) that also fills the analysis index
+        self._pending_full: collections.deque[str] = collections.deque()
+        self._queued_full: set[str] = set()
         self._wake = threading.Event()
         self._stop = False
         self._dirty = 0
@@ -195,7 +198,7 @@ class BpmAnalyzer(QObject):
 
     def pending_count(self) -> int:
         with self._lock:
-            return len(self._pending)
+            return len(self._pending) + len(self._pending_full)
 
     def is_manual(self, path: str) -> bool:
         with self._lock:
@@ -236,16 +239,57 @@ class BpmAnalyzer(QObject):
                 self._queued.add(p)
         self._wake.set()
 
+    def request_full(self, paths: list[str]):
+        """Queue files for the full analysis stored in the analysis index (analysis_cache.py), so
+        loading them on a deck later skips the analysis. Songs already in the index are skipped."""
+        with self._lock:
+            for p in paths:
+                if p in self._queued_full:
+                    continue
+                self._pending_full.append(p)
+                self._queued_full.add(p)
+        self._wake.set()
+
+    def _analyse_full(self, path: str):
+        import analysis_cache
+        idx = analysis_cache.get()
+        info = idx.info(path)
+        if info is None:
+            from audio_engine import Deck
+            a = Deck.analyse(path, low_priority=True)   # decodes, analyses, adds the song to the index
+            info = (a["bpm"], a["key"])
+        if info[0] > 0:
+            self.set(path, info[0], key=info[1] or None)
+
     def _run(self):
+        try:
+            from stems import _below_normal_priority
+            _below_normal_priority()             # a library-wide analysis must never hog the machine
+        except Exception:
+            pass
         while not self._stop:
             self._wake.wait(1.0)
             while not self._stop:
+                full = False
                 with self._lock:
-                    if not self._pending:
+                    if self._pending:
+                        path = self._pending.popleft()
+                        self._queued.discard(path)
+                    elif self._pending_full:
+                        path = self._pending_full.popleft()
+                        self._queued_full.discard(path)
+                        full = True
+                    else:
                         self._wake.clear()
                         break
-                    path = self._pending.popleft()
-                    self._queued.discard(path)
+                if full:
+                    try:
+                        self._analyse_full(path)
+                    except Exception:
+                        continue
+                    if self._dirty >= 10:
+                        self.save()
+                    continue
                 try:
                     samples, _ = decode_audio_file(path, excerpt_sec=60.0)
                     mono = 0.5 * (samples[:, 0] + samples[:, 1])
@@ -747,9 +791,10 @@ _EXTRA_STRINGS = {
                       "Français": "Supprimer la liste « %s » ? (les titres restent)", "German": "Liste „%s“ löschen? (Songs bleiben)"},
     "AnalyzeAll": {"Español": "Analizar todo", "English": "Analyse all", "Français": "Tout analyser", "German": "Alles analysieren"},
     "Analyzing": {"Español": "Analizando… %d", "English": "Analysing… %d", "Français": "Analyse… %d", "German": "Analyse… %d"},
-    "AnalyzeTip": {"Español": "Calcula el BPM y el tono de todas las canciones de la biblioteca, en segundo plano",
-                   "English": "Works out BPM and key of every song in the library, in the background",
-                   "Français": "Calcule BPM et tonalité de toute la bibliothèque", "German": "BPM und Tonart der ganzen Bibliothek"},
+    "AnalyzeTip": {"Español": "Analiza todas las canciones de la biblioteca en segundo plano (BPM, tono, onda) y las guarda en un índice para que carguen antes",
+                   "English": "Analyses every song in the library in the background (BPM, key, waveform) and keeps it in one index so they load faster",
+                   "Français": "Analyse toute la bibliothèque (BPM, tonalité, forme d'onde) et la garde dans un index pour charger plus vite",
+                   "German": "Analysiert die ganze Bibliothek (BPM, Tonart, Wellenform) und speichert sie in einem Index für schnelleres Laden"},
     "ColKey": {"Español": "Tono", "English": "Key", "Français": "Tonalité", "German": "Tonart"},
     "BcTitle": {"Español": "Emitir en directo (Icecast)", "English": "Live broadcast (Icecast)",
                 "Français": "Diffusion en direct (Icecast)", "German": "Live-Sendung (Icecast)"},
@@ -1468,6 +1513,24 @@ class SmoothHoverDrawer(QWidget):
             return
         if not self.underMouse() and not self.lock_btn.checked:
             self.close_drawer()
+
+
+_ACTION_BTN_CSS = (
+    "QPushButton { border: 1px solid #535393; border-radius: 3px; padding: 0 8px; color: #B8B8E0;"
+    " background: rgba(24, 24, 58, 195); }"
+    "QPushButton:hover { color: #FFFFFF; background: rgba(60, 60, 120, 210); }"
+    "QPushButton:pressed { background: #535393; }"
+    "QPushButton:disabled { color: #6C6C8C; border-color: #3A3A66; }")
+
+
+def _segment_css(first: bool, last: bool) -> str:
+    """One button of a joined row (a segmented control): rounded only at the ends, shared borders."""
+    r = ("border-top-left-radius: 3px; border-bottom-left-radius: 3px;" if first else "") + \
+        ("border-top-right-radius: 3px; border-bottom-right-radius: 3px;" if last else "")
+    return ("QPushButton { border: 1px solid #535393; border-radius: 0; padding: 0 9px; color: #B8B8E0;"
+            " background: rgba(24, 24, 58, 195); " + r + ("" if first else " border-left: none;") + " }"
+            "QPushButton:checked { background: #535393; color: #FFFFFF; }"
+            "QPushButton:hover:!checked { color: #FFFFFF; background: rgba(60, 60, 120, 210); }")
 
 
 class DraggableTrackTable(QTableWidget):
@@ -2676,9 +2739,7 @@ class AtomixBrowserPanels(QStackedWidget):
         self.btn_analyze = QPushButton()
         self.btn_analyze.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_analyze.setFixedHeight(20)
-        self.btn_analyze.setStyleSheet(
-            "QPushButton { border: 1px solid #535393; border-radius: 3px; padding: 0 6px; color: #B8B8E0;"
-            " background: rgba(24, 24, 58, 195); } QPushButton:hover { color: #FFFFFF; }")
+        self.btn_analyze.setStyleSheet(_ACTION_BTN_CSS)
         self.btn_analyze.clicked.connect(self.analyze_library)
 
         self.lbl_search = QLabel(self.lang.get("Others", "Search", "Buscar: "))
@@ -2688,6 +2749,7 @@ class AtomixBrowserPanels(QStackedWidget):
         # flexible: takes the room left by the buttons (it used to be a fixed 300 px and pushed the
         # right-hand buttons out of the panel on narrow windows)
         self.search_edit.setMinimumWidth(90)
+        self.search_edit.setClearButtonEnabled(True)         # the little x to wipe the query
         self.search_edit.setMaximumWidth(300)
         self.search_edit.textChanged.connect(self._on_search_text)
         self.search_edit.returnPressed.connect(self._on_search_enter)
@@ -2695,19 +2757,19 @@ class AtomixBrowserPanels(QStackedWidget):
         top.addSpacing(6)
         # Source: my music / YouTube (only with Opciones -> YouTube: Activo)
         self.src_btns = {}
-        for key in ("local", "youtube", "soundcloud", "favonline"):
+        seg = QHBoxLayout()                 # the four sources read as one joined switch
+        seg.setSpacing(0)
+        sources = ("local", "youtube", "soundcloud", "favonline")
+        for i, key in enumerate(sources):
             b = QPushButton()
             b.setCheckable(True)
             b.setCursor(Qt.CursorShape.PointingHandCursor)
             b.setFixedHeight(20)
-            b.setStyleSheet(
-                "QPushButton { border: 1px solid #535393; border-radius: 3px; padding: 0 7px; color: #B8B8E0;"
-                " background: rgba(24, 24, 58, 195); }"
-                "QPushButton:checked { background: #535393; color: #FFFFFF; }"
-                "QPushButton:hover:!checked { color: #FFFFFF; }")
+            b.setStyleSheet(_segment_css(i == 0, i == len(sources) - 1))
             b.clicked.connect(lambda _c=False, k=key: self.set_search_source(k))
             self.src_btns[key] = b
-            top.addWidget(b)
+            seg.addWidget(b)
+        top.addLayout(seg)
         top.addSpacing(6)
         top.addWidget(self.btn_analyze)
         self.btn_requests = QPushButton()
@@ -2720,6 +2782,7 @@ class AtomixBrowserPanels(QStackedWidget):
         self.btn_suggest = QPushButton(extra_string(self.lang, "SuggestBtn"))
         self.btn_suggest.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_suggest.setFixedHeight(20)
+        self.btn_suggest.setStyleSheet(_ACTION_BTN_CSS)
         self.btn_suggest.clicked.connect(self._open_suggest)
         top.addSpacing(4)
         top.addWidget(self.btn_suggest)
@@ -2946,7 +3009,9 @@ class AtomixBrowserPanels(QStackedWidget):
 
     def analyze_library(self):
         """BPM + key of every song in the library, in the background (lists fill in as it goes)."""
-        self.bpm.request(list(self.all_indexed_tracks))
+        paths = list(self.all_indexed_tracks)
+        self.bpm.request(paths)                  # quick BPM + key first, so the lists fill in fast
+        self.bpm.request_full(paths)             # then the full analysis into analysis.db
         self._analyzing = True
 
     def set_yt_status(self, text: str):
@@ -3940,6 +4005,11 @@ class AtomixBrowserPanels(QStackedWidget):
 
     def selected_track(self) -> str:
         """Path of the song selected in the browser (focused list first)."""
+        if self.currentIndex() == 1 and self.search_stack.currentWidget() is self.yt_table:
+            # Online search: Enter / "load" shortcuts act on the online results only. They used to fall
+            # through to a song selected in the local lists, which loaded it (and asked "a song is
+            # playing, stop it?") when the user only wanted to search.
+            return self.yt_table._selected_path()
         tables = [self.focusWidget()] if isinstance(self.focusWidget(), DraggableTrackTable) else []
         tables += [self.files_table, self.search_table] if self.currentIndex() != 1 else [self.search_table, self.files_table]
         tables += [d._pl_table for d in (self.playlist_drawer, self.search_playlist_drawer)]  # type: ignore

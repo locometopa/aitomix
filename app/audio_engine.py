@@ -725,12 +725,25 @@ class Deck:
         return out
 
     @staticmethod
-    def analyse(path: str) -> dict:
+    def analyse(path: str, low_priority: bool = False) -> dict:
         """Everything a deck needs from a song (CPU work, no deck state): decode, then BPM,
         waveform and key in parallel (numpy/scipy release the GIL, so the cores are used).
         Safe to call from any thread."""
         from concurrent.futures import ThreadPoolExecutor
         samples, meta = decode_audio_file(path)
+
+        # Analysed before? (disk index, see analysis_cache.py): only the decode is needed then.
+        cache = None
+        if not is_stream_path(path):
+            try:
+                import analysis_cache
+                cache = analysis_cache.get()
+                hit = cache.load(path)
+            except Exception:
+                hit = None
+            # sanity: the stored waveform must belong to a song of this length
+            if hit is not None and abs(len(hit["wave"]) - len(samples) // (SAMPLE_RATE // WAVE_RATE)) <= 1:
+                return {"path": path, "samples": samples, "meta": meta, **hit}
 
         def key_of(x):
             try:
@@ -738,14 +751,25 @@ class Deck:
                 return detect_key(x)
             except Exception:
                 return "", ""
-        with ThreadPoolExecutor(3) as ex:
+        def lower():                     # library-wide analysis: stay out of the audio's way
+            if os.name == "nt":
+                try:
+                    import ctypes
+                    k32 = ctypes.windll.kernel32
+                    k32.SetThreadPriority(k32.GetCurrentThread(), -1)
+                except (OSError, AttributeError):
+                    pass
+        with ThreadPoolExecutor(3, initializer=lower if low_priority else None) as ex:
             f_an = ex.submit(analyze_track, samples)
             f_wave = ex.submit(compute_wave_bands, samples)
             f_key = ex.submit(key_of, samples)
             bpm, first_beat, ag, env = f_an.result()
             wave, (key, key_name) = f_wave.result(), f_key.result()
-        return {"path": path, "samples": samples, "meta": meta, "bpm": bpm, "first_beat": first_beat,
-                "auto_gain": ag, "env": env, "wave": wave, "key": key, "key_name": key_name}
+        result = {"path": path, "samples": samples, "meta": meta, "bpm": bpm, "first_beat": first_beat,
+                  "auto_gain": ag, "env": env, "wave": wave, "key": key, "key_name": key_name}
+        if cache is not None:
+            cache.save(path, result)
+        return result
 
     def load(self, path: str, auto_gain_enabled: bool = True):
         self.install(self.analyse(path), auto_gain_enabled)

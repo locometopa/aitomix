@@ -6,3 +6,5 @@ installer/build/
 *.spec.bak
 # AI stems model (174 MB, over GitHub's 100 MB limit): rebuild with tools/export_demucs_onnx.py
 assets/models/*.onnx
+# carpetas apartadas para borrar a mano
+_to_delete*/

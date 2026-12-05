@@ -34,7 +34,8 @@ from PySide6.QtGui import (
     QDropEvent,
 )
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
-from PySide6.QtWidgets import QApplication, QWidget, QMessageBox, QLineEdit, QAbstractSpinBox, QToolTip, QProgressDialog
+from PySide6.QtWidgets import (QApplication, QWidget, QMessageBox, QLineEdit, QAbstractSpinBox, QToolTip,
+                               QProgressDialog, QAbstractItemView)
 
 from audio_engine import AudioEngine, SAMPLE_RATE, list_output_devices, is_stream_path
 import youtube
@@ -1620,7 +1621,13 @@ class AtomixMP3Window(QWidget):
         # otherwise swallow Space/letters/arrows/Tab, so intercept the configured
         # shortcuts application-wide while this window is the active one.
         if et in (QEvent.Type.KeyPress, QEvent.Type.KeyRelease) and isinstance(obj, QWidget) and obj.window() is self:
-            if isinstance(QApplication.focusWidget(), (QLineEdit, QAbstractSpinBox)):
+            fw = QApplication.focusWidget()
+            if isinstance(fw, (QLineEdit, QAbstractSpinBox)):
+                return super().eventFilter(obj, event)
+            # Enter loads the selected song only from a song list (or with nothing focused): on a
+            # button or any other control it must keep its own meaning.
+            if (event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and fw is not None and fw is not self
+                    and not isinstance(fw, QAbstractItemView)):
                 return super().eventFilter(obj, event)
             # A held momentary key (e.g. Ctrl+Right bend) must be released by its key alone,
             # even if the modifier was let go first and "Right" now means something else

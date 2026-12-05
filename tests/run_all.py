@@ -28,7 +28,8 @@ def _clear_test_settings():
 
 for path in sorted(glob.glob(os.path.join(ROOT, "tests", "test_*.py"))):
     _clear_test_settings()
-    env = dict(os.environ, AITOMIX_TEST_APPDATA=tempfile.mkdtemp(prefix="aitomix_test_"), SP=tempfile.gettempdir())
+    env = dict(os.environ, AITOMIX_TEST_APPDATA=tempfile.mkdtemp(prefix="aitomix_test_"), SP=tempfile.gettempdir(),
+               PYTHONIOENCODING="utf-8", PYTHONUTF8="1")   # tests print "\u2605" etc.; a pipe defaults to cp1252
     r = subprocess.run([sys.executable, "-u", path], cwd=ROOT, env=env, capture_output=True, text=True,
                        encoding="utf-8", errors="replace", timeout=600)
     lines = r.stdout.splitlines()
@@ -42,7 +43,9 @@ for path in sorted(glob.glob(os.path.join(ROOT, "tests", "test_*.py"))):
     for ln in f:
         print("      " + ln)
     if crashed:
-        print("      " + "\n      ".join(r.stderr.strip().splitlines()[-6:]))
+        # nanobind prints a harmless "leaked ..." report at exit: hide it so the real error shows
+        err = [ln for ln in r.stderr.strip().splitlines() if "nanobind" not in ln and "leaked" not in ln]
+        print("      " + "\n      ".join(err[-15:] or ["(sin mensaje de error; salida del test:)"] + r.stdout.strip().splitlines()[-5:]))
     if f or crashed:
         failed_suites.append(path)
 print(f"\nTotal: {total_pass} PASS, {total_fail} FAIL")
