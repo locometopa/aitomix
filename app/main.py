@@ -7,6 +7,17 @@ import re
 import sys
 import time
 
+_T0 = time.perf_counter()
+_POS_TOKEN = re.compile(r"^%(\d+),(\d+)$")
+_PROFILE = bool(os.environ.get("AITOMIX_PROFILE"))       # AITOMIX_PROFILE=1 -> %TEMP%\aitomix_perf.txt
+
+
+def _perf(msg: str):
+    """Timing log for slowness hunting (only when AITOMIX_PROFILE is set)."""
+    if _PROFILE:
+        with open(os.path.join(os.environ.get("TEMP", "."), "aitomix_perf.txt"), "a", encoding="utf-8") as f:
+            f.write(f"{time.perf_counter() - _T0:8.3f} s  {msg}\n")
+
 
 import numpy as np
 from PySide6.QtCore import Qt, QRect, QPoint, QTimer, QEvent, QSettings, QTranslator, QLibraryInfo
@@ -327,7 +338,14 @@ class AtomixMP3Window(QWidget):
         if self.automix_on:
             self._automix_step()
         self.panels.set_reference_key(self._reference_key())
-        self.update()
+        # Everything is repainted in software: at full rate only while something moves (a deck
+        # playing, scratching, AutoMix, AI stems working); idle, ~8 fps is plenty (clock, VU decay).
+        now = time.monotonic()
+        busy = (self.automix_on or self._drag_rhythm
+                or any(d.playing or d.stem_progress >= 0 for d in self.engine.decks.values()))
+        if busy or now - getattr(self, "_last_idle_paint", 0.0) >= 0.12:
+            self._last_idle_paint = now
+            self.update()
 
     # ---------- AutoMix through the playlist ----------
     def set_automix(self, on: bool):
@@ -870,30 +888,64 @@ class AtomixMP3Window(QWidget):
         return pm
 
     # ---------- Painting (Exact AtomixSkin Renderer) ----------
+    _sec_times: dict = {}
+
     def paintEvent(self, event):
+        if _PROFILE and "_sec_times" not in self.__dict__:
+            self._sec_times = {}
+        _t = time.perf_counter() if _PROFILE else 0.0
+        self._paint_main(event)
+        if _PROFILE:
+            self._pt_sum = getattr(self, "_pt_sum", 0.0) + time.perf_counter() - _t
+            self._pt_n = getattr(self, "_pt_n", 0) + 1
+            if self._pt_n >= 60:
+                parts = " ".join(f"{k}={v / self._pt_n * 1000:.1f}" for k, v in self._sec_times.items())
+                playing = sum(1 for d in self.engine.decks.values() if d.playing)
+                _perf(f"paintEvent avg {self._pt_sum / self._pt_n * 1000:.1f} ms ({parts}) playing={playing} "
+                      f"zoom={getattr(self.wave_view, 'zoom_level', '?')} panel={getattr(self, 'active_menu', '?')}")
+                self._pt_sum, self._pt_n = 0.0, 0
+                self._sec_times.clear()
+
+    def _paint_main(self, event):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
 
+        sec = self._sec_times if _PROFILE else None
+        t = time.perf_counter()
+
+        def mark(name):
+            nonlocal t
+            if sec is not None:
+                n = time.perf_counter()
+                sec[name] = sec.get(name, 0.0) + n - t
+                t = n
+
         # 1. Main skin background (0, 0, W, H)
         p.drawPixmap(0, 0, self.skin.pixmap, 0, 0, self.skin.width, self.skin.height)
+        mark("background")
 
         # 2. Rhythm Waveform Display (<rhythm>)
         self._paint_rhythm(p)
+        mark("waveform")
 
         # 3. BeatTap Indicators (<beattap>)
         self._paint_beattaps(p)
+        mark("beattaps")
 
         # 4. Sliders (circle, round, vertical, horizontal)
         for s in self.skin.sliders:
             self._paint_slider(p, s)
+        mark("sliders")
 
         # 5. Buttons
         for b in self.skin.buttons:
             self._paint_button(p, b)
+        mark("buttons")
 
         # 6. TextZones
         for idx, tz in enumerate(self.skin.textzones):
             self._paint_textzone(p, idx, tz)
+        mark("textzones")
 
         p.end()
 
@@ -1005,8 +1057,7 @@ class AtomixMP3Window(QWidget):
             # progress bar: the lit image up to the current value
             w = int(round(val * s.w))
             if w > 0:
-                pm = self._get_sprite(s.selected[0], s.selected[1], w, s.h, None)
-                p.drawPixmap(s.x, s.y, pm)
+                p.drawPixmap(s.x, s.y, self.skin.pixmap, s.selected[0], s.selected[1], w, s.h)
 
         elif s.orientation == "circle" and s.circle and s.selected:
             c = s.circle
@@ -1091,30 +1142,43 @@ class AtomixMP3Window(QWidget):
             out = out.replace(k, v)
         return out
 
+    _font_cache: dict = {}
+    _pen_cache: dict = {}
+    _fmt_cache: dict = {}
+
     def _paint_textzone(self, p: QPainter, idx: int, tz: TextZoneSpec):
         use_alt = self.textzone_alt.get(idx, False) and tz.text2 is not None
         ts = tz.text2 if use_alt else tz.text1
         if ts is None:
             return
 
-        font = QFont(ts.font)
-        font.setPixelSize(max(9, ts.size - 1))
-        font.setBold(ts.weight.lower() == "bold")
+        fkey = (ts.font, ts.size, ts.weight)
+        font = self._font_cache.get(fkey)
+        if font is None:
+            font = QFont(ts.font)
+            font.setPixelSize(max(9, ts.size - 1))
+            font.setBold(ts.weight.lower() == "bold")
+            self._font_cache[fkey] = font
         p.setFont(font)
-        p.setPen(QColor(ts.color))
+        pen = self._pen_cache.get(ts.color)
+        if pen is None:
+            pen = self._pen_cache[ts.color] = QColor(ts.color)
+        p.setPen(pen)
 
         p.save()
         p.setClipRect(tz.x, tz.y, tz.w, tz.h)
 
         # Support AtomixMP3's %X,Y positioned text segments BEFORE expanding %vars
-        tokens = re.split(r"(%\d+,\d+)", ts.fmt)
+        tokens = self._fmt_cache.get(ts.fmt)
+        if tokens is None:
+            tokens = self._fmt_cache[ts.fmt] = re.split(r"(%\d+,\d+)", ts.fmt)
         if len(tokens) > 1:
             cx, cy = 0, 0
             line_h = max(11, ts.size)
             for tok in tokens:
                 if not tok:
                     continue
-                m = re.match(r"^%(\d+),(\d+)$", tok)
+                m = _POS_TOKEN.match(tok)
                 if m:
                     cx, cy = int(m.group(1)), int(m.group(2))
                 else:
@@ -1611,7 +1675,10 @@ class AtomixMP3Window(QWidget):
                    "menu_effects": 3, "menu_record": 4, "menu_config": 5}
         if menu_action in idx_map:
             self.active_menu = menu_action
+            t = time.perf_counter()
             self.panels.setCurrentIndex(idx_map[menu_action])
+            if _PROFILE:
+                _perf(f"show_panel {menu_action}: {(time.perf_counter() - t) * 1000:.0f} ms")
 
     def execute_action(self, action: str, target: str = "default", pressed: bool = True):
         """Runs one shortcut action (see shortcuts.ACTIONS) on the targeted deck."""
@@ -1948,8 +2015,10 @@ def main():
         _set_app_icon(app)
         sys.exit(_selftest(app))
     _fit_to_screen()
+    _perf("imports done, creating QApplication")
     app = QApplication(sys.argv)
     _set_app_icon(app)
+    _perf("QApplication ready")
     if _another_instance_running():
         lang_path = QSettings(SETTINGS_ORG, SETTINGS_APP).value("language", "", str)
         if lang_path and not os.path.isabs(lang_path):
@@ -1962,7 +2031,9 @@ def main():
             "si se desean abrir varias ventanas de AtomixMP3 a la vez"))
         return
     win = AtomixMP3Window(assets_dir())
+    _perf("window built")
     win.show()
+    QTimer.singleShot(0, lambda: _perf("window visible, event loop running"))
 
     # Let a second launch bring this window to the front
     server = QLocalServer(win)

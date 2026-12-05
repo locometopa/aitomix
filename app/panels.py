@@ -41,6 +41,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QInputDialog,
     QCheckBox,
+    QSizePolicy,
 )
 
 from audio_engine import list_output_devices, list_input_devices, decode_audio_file, detect_bpm
@@ -2676,7 +2677,7 @@ class AtomixBrowserPanels(QStackedWidget):
         self.btn_analyze.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_analyze.setFixedHeight(20)
         self.btn_analyze.setStyleSheet(
-            "QPushButton { border: 1px solid #535393; border-radius: 3px; padding: 0 8px; color: #B8B8E0;"
+            "QPushButton { border: 1px solid #535393; border-radius: 3px; padding: 0 6px; color: #B8B8E0;"
             " background: rgba(24, 24, 58, 195); } QPushButton:hover { color: #FFFFFF; }")
         self.btn_analyze.clicked.connect(self.analyze_library)
 
@@ -2684,10 +2685,13 @@ class AtomixBrowserPanels(QStackedWidget):
         self.lbl_search.setStyleSheet("color: #B8B8E0;")
         top.addWidget(self.lbl_search)
         self.search_edit = QLineEdit()
-        self.search_edit.setFixedWidth(300)
+        # flexible: takes the room left by the buttons (it used to be a fixed 300 px and pushed the
+        # right-hand buttons out of the panel on narrow windows)
+        self.search_edit.setMinimumWidth(90)
+        self.search_edit.setMaximumWidth(300)
         self.search_edit.textChanged.connect(self._on_search_text)
         self.search_edit.returnPressed.connect(self._on_search_enter)
-        top.addWidget(self.search_edit)
+        top.addWidget(self.search_edit, 3)
         top.addSpacing(6)
         # Source: my music / YouTube (only with Opciones -> YouTube: Activo)
         self.src_btns = {}
@@ -2697,7 +2701,7 @@ class AtomixBrowserPanels(QStackedWidget):
             b.setCursor(Qt.CursorShape.PointingHandCursor)
             b.setFixedHeight(20)
             b.setStyleSheet(
-                "QPushButton { border: 1px solid #535393; border-radius: 3px; padding: 0 10px; color: #B8B8E0;"
+                "QPushButton { border: 1px solid #535393; border-radius: 3px; padding: 0 7px; color: #B8B8E0;"
                 " background: rgba(24, 24, 58, 195); }"
                 "QPushButton:checked { background: #535393; color: #FFFFFF; }"
                 "QPushButton:hover:!checked { color: #FFFFFF; }")
@@ -2723,6 +2727,8 @@ class AtomixBrowserPanels(QStackedWidget):
         self.lbl_yt_status = QLabel("")
         self.lbl_yt_status.setStyleSheet("color: #B8B8E0;")
         self.lbl_yt_status.setMinimumWidth(10)
+        # may shrink (the text is only a counter/status) instead of forcing the row wider than the panel
+        self.lbl_yt_status.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         top.addWidget(self.lbl_yt_status, 1)
         main_col.addLayout(top)
 
