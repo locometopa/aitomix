@@ -209,8 +209,10 @@ out = subprocess.run([sys.executable, "-c", code], env=dict(os.environ, APPDATA=
                      text=True, timeout=60).stdout.split()
 ok(out[:1] == ["9999.1.1"] and out[1:] != ["9999.1.1"], f"a newer yt-dlp in the user folder is used at start ({out})")
 import youtube as _y
-_y._ytdlp(); _y._activate_newest()
-ok("yt_dlp" in sys.modules and _y._active_dir is None, "never swapped after yt-dlp is loaded (it patches urllib3)")
+_y._ytdlp()  # first load may legitimately pick a newer copy from the real user folder
+_ad, _sp = _y._active_dir, list(sys.path)
+_y._activate_newest()
+ok("yt_dlp" in sys.modules and _y._active_dir == _ad and sys.path == _sp, "never swapped after yt-dlp is loaded (it patches urllib3)")
 
 # ---------- SoundCloud: paths, HLS loading (local server) ----------
 ok(yt.path_for("123", yt.SC_SCHEME) == "soundcloud:123" and yt.video_id("soundcloud:123") == "123"

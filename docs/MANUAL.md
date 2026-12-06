@@ -381,6 +381,16 @@ partir grabación, paneles y más.
 
 ## 22. Novedades por versión
 
+### 1.0.20
+- **Buscar sin avisos**: al buscar en YouTube con canciones cargadas ya no pregunta si quieres
+  pararlas; solo pregunta al cargar una canción de verdad.
+- **Búsqueda más clara**: la barra ya no se corta y los botones de fuente y de acción tienen
+  un aspecto más cuidado.
+- **Índice de análisis**: un único archivo (`analysis.db`) guarda el análisis de las canciones,
+  así que cargar una ya analizada es mucho más rápido. Se rellena solo en segundo plano al
+  analizar la biblioteca.
+- **Menos carga**: la pantalla se repinta menos cuando todo está parado.
+
 ### 1.0.19
 - **Arrastrar favoritas descargadas**: ya puedes arrastrar a un plato una canción descargada desde
   la lista de ★ Favoritas (antes solo con doble clic).

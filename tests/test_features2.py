@@ -124,11 +124,11 @@ for k_ in range(3):
 ok(modes_seen >= {"rise", "fall", "wave", "twotone", "raid", "horn", "laser", "riser"} and waves_seen == {"square", "saw", "sine"},
    "mode (sube/baja/ola/2 tonos/antiaérea) and wave (cuadrada/sierra/seno) selectors")
 # air-raid siren: spins up while held, holds its note, spins down slowly after release
-sir.mode = "raid"; sir.wave = "sine"; sir.echo = 0.0
+sir.mode = "raid"; sir.echo = 0.0
 from siren import pitch_hz, spinup_sec
 def f0(x_):
     sp_ = np.abs(np.fft.rfft(x_[:, 0] * np.hanning(len(x_)))); fr_ = np.fft.rfftfreq(len(x_), 1 / SR)
-    band = (fr_ > 40) & (fr_ < 1500)
+    band = (fr_ > 40) & (fr_ < 1.25 * pitch_hz(sir.raid_pitch))   # the siren has strong harmonics: never look above its note
     return fr_[band][np.argmax(sp_[band])]
 sir.press()
 early = np.concatenate([sir.render(512) for _ in range(40)])

@@ -90,6 +90,13 @@ Se abre dentro del programa en **Opciones → Manual...** (va incluido en el ins
 **Cada función nueva se documenta ahí en el mismo cambio**; las pruebas comprueban que cada
 opción esté explicada y que haya una entrada para la versión actual.
 
+## Novedades de la 1.0.20
+
+- **Buscar en YouTube sin avisos** cuando hay canciones sonando, y barra y botones de búsqueda
+  arreglados.
+- **Índice de análisis en un solo archivo** (`analysis.db`): las canciones analizadas cargan más rápido.
+- **Menos repintado** con todo parado.
+
 ## Novedades de la 1.0.15
 
 - **Arranque sin canciones**: los platos empiezan vacíos; se quitó la precarga de las dos
