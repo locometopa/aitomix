@@ -381,6 +381,9 @@ partir grabación, paneles y más.
 
 ## 22. Novedades por versión
 
+### 1.0.26
+- **Carga más rápida**: los MP3 y AAC se decodifican sin pasos de más (mismo sonido, menos espera).
+
 ### 1.0.20
 - **Buscar sin avisos**: al buscar en YouTube con canciones cargadas ya no pregunta si quieres
   pararlas; solo pregunta al cargar una canción de verdad.

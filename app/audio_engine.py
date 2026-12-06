@@ -80,6 +80,11 @@ def decode_audio_file(path: str, excerpt_sec: float | None = None) -> tuple[np.n
                     if tags.get("title"):
                         meta["title"] = tags["title"].strip()
             resampler = av.AudioResampler(format="flt", layout="stereo", rate=SAMPLE_RATE)
+            try:   # MP3/AAC already come out as planar float, stereo, at our rate: no resampling needed
+                cc = stream.codec_context
+                fast = cc.format.name == "fltp" and cc.sample_rate == SAMPLE_RATE and cc.layout.nb_channels == 2
+            except Exception:
+                fast = False
             limit = None
             if excerpt_sec is not None:
                 limit = int(excerpt_sec * SAMPLE_RATE)
@@ -99,6 +104,10 @@ def decode_audio_file(path: str, excerpt_sec: float | None = None) -> tuple[np.n
                 except av.error.FFmpegError:
                     continue  # skip corrupt packet, keep the rest of the song
                 for frame in frames:
+                    if fast and frame.sample_rate == SAMPLE_RATE and frame.format.name == "fltp":
+                        chunks.append(frame.to_ndarray().T)      # (2, n) planes -> (n, 2)
+                        got += len(chunks[-1])
+                        continue
                     for rf in resampler.resample(frame):
                         chunks.append(rf.to_ndarray().reshape(-1, 2))
                         got += len(chunks[-1])
