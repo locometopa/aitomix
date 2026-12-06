@@ -2637,8 +2637,7 @@ class AtomixBrowserPanels(QStackedWidget):
                     it = QTableWidgetItem("")
                 table.setItem(r, c, it)
         table.setSortingEnabled(sorting)
-        if table in self._bpm_tables and "bpm" in cols:
-            self.bpm.request(paths)
+        # No automatic analysis of what a list shows: only the song you load, or "Analizar biblioteca".
 
     def _on_bpm_analyzed(self, path: str, bpm: float):
         for table in self._bpm_tables:

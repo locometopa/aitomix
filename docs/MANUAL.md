@@ -390,6 +390,8 @@ partir grabación, paneles y más.
   así que cargar una ya analizada es mucho más rápido. Se rellena solo en segundo plano al
   analizar la biblioteca.
 - **Menos carga**: la pantalla se repinta menos cuando todo está parado.
+- **Sin análisis por tu espalda**: abrir una carpeta ya no analiza sus canciones; solo se analiza
+  la que cargas o, si lo pides, todo con *Analizar todo*.
 
 ### 1.0.19
 - **Arrastrar favoritas descargadas**: ya puedes arrastrar a un plato una canción descargada desde

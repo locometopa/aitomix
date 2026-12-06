@@ -63,12 +63,14 @@ sp=[s for s in w.skin.sliders if s.action=="song_pos" and s.chan==1][0]
 w._set_slider_value(sp,0.9); ok(d1.loop_beats==0 and d1.pos>SR*40, "seeking outside loop releases it")
 # --- BPM table
 P._populate_track_table(P.files_table, tdir)
+ok(P.bpm.pending_count()==0, "showing a list does not start any analysis by itself")
+P.bpm.request(list(tracks))     # what "Analizar biblioteca" does first
 t0=time.time(); vals=[]
 while time.time()-t0<20:
     app.processEvents(); vals=[P.files_table.item(r,2).text() for r in range(P.files_table.rowCount())]
     if all(vals): break
     time.sleep(0.05)
-ok(vals==["124.0","126.0","128.0"], f"BPM column filled in background: {vals} ({time.time()-t0:.1f}s)")
+ok(vals==["124.0","126.0","128.0"], f"BPM column filled once analysis is requested: {vals} ({time.time()-t0:.1f}s)")
 P.bpm.set(tracks[0],150.0,manual=True); P.bpm.set(tracks[0],124.0)  # detection must not overwrite manual
 ok(P.bpm.get(tracks[0])==150.0, "manual BPM survives re-detection")
 w.load_track_to_deck(tracks[0],1,force=True); ok(e.decks[1].bpm==150.0, "deck uses manual BPM")

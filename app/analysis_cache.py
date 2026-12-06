@@ -49,6 +49,7 @@ class AnalysisCache:
         self._lock = threading.Lock()
         self._saves = 0
         self._db: sqlite3.Connection | None = None
+        self._touched: dict[str, float] = {}      # 'last used' marks, written with the next save
 
     # ---- connection (lazy; a damaged file is set aside and started again) ----
     def _conn(self) -> sqlite3.Connection:
@@ -57,6 +58,10 @@ class AnalysisCache:
             for attempt in (0, 1):
                 try:
                     db = sqlite3.connect(self.db_path, timeout=10, check_same_thread=False)
+                    try:                      # no waiting for the disk on every write (a hard disk made each load slow)
+                        db.execute("PRAGMA synchronous=OFF")      # a cache: if it ever breaks it is rebuilt
+                    except sqlite3.Error:
+                        pass
                     db.execute(_SCHEMA)
                     db.execute("SELECT COUNT(*) FROM songs").fetchone()
                     self._db = db
@@ -107,9 +112,7 @@ class AnalysisCache:
                 row = self._row(path, "bpm, first_beat, auto_gain, key, key_name, env, wave")
                 if row is None:
                     return None
-                db = self._conn()
-                db.execute("UPDATE songs SET used=? WHERE path=?", (time.time(), _norm(path)))
-                db.commit()
+                self._touched[_norm(path)] = time.time()      # no disk write on a load
             bpm, fb, ag, key, key_name, env, wave = row
             return {
                 "bpm": float(bpm), "first_beat": float(fb), "auto_gain": float(ag),
@@ -129,6 +132,7 @@ class AnalysisCache:
             wave = zlib.compress(np.asarray(a["wave"], dtype=np.float16).tobytes(), 3)
             with self._lock:
                 db = self._conn()
+                self._flush_touched_locked(db)
                 db.execute(
                     "INSERT OR REPLACE INTO songs (path, size, mtime, version, bpm, first_beat, auto_gain,"
                     " key, key_name, env, wave, used) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -141,8 +145,14 @@ class AnalysisCache:
         except Exception:
             pass
 
+    def _flush_touched_locked(self, db):
+        if self._touched:
+            db.executemany("UPDATE songs SET used=? WHERE path=?", [(t, p) for p, t in self._touched.items()])
+            self._touched.clear()
+
     def _trim_locked(self, limit: int):
         db = self._conn()
+        self._flush_touched_locked(db)
         total = db.execute("SELECT COALESCE(SUM(LENGTH(env) + LENGTH(wave)), 0) FROM songs").fetchone()[0]
         if total <= limit:
             return
@@ -172,6 +182,8 @@ class AnalysisCache:
         with self._lock:
             if self._db is not None:
                 try:
+                    self._flush_touched_locked(self._db)
+                    self._db.commit()
                     self._db.close()
                 finally:
                     self._db = None

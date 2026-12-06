@@ -8,3 +8,4 @@ installer/build/
 assets/models/*.onnx
 # carpetas apartadas para borrar a mano
 _to_delete*/
+mensaje.txt

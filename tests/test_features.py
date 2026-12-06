@@ -116,8 +116,9 @@ P = win.panels
 P.setCurrentIndex(0)
 P._fill_table_with_paths(P.files_table, SONGS)
 kc = P.files_table.cols.index("key")
+P.bpm.request(list(SONGS))      # what "Analizar biblioteca" does first
 ok(pump(30, lambda: all(P.files_table.item(r_, kc) and P.files_table.item(r_, kc).text() for r_ in range(len(SONGS)))),
-   "Tono column filled in the background")
+   "Tono column filled once analysis is requested")
 P.set_reference_key("9A")
 it = P.files_table.item(0, kc)
 ok(it.foreground().color().name().lower() == "#38d39f" and not it.font().bold(), "8A next to 9A on air: green")

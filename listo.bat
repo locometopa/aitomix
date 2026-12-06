@@ -1,0 +1,43 @@
+@echo off
+rem TODO EN UNO: pasa los tests y, si salen bien, hace commit y push solo. Doble clic y listo.
+rem El mensaje del commit lo deja Claude en mensaje.txt (si no existe, pone la fecha).
+cd /d "%~dp0"
+title AITOMIX - listo
+set "PY=.venv-build\Scripts\python.exe"
+if not exist ".venv-build\Scripts\python.exe" set "PY=py -3.13"
+
+echo ==^> 1/3 Tests automaticos
+%PY% tests\run_all.py
+if errorlevel 1 (
+    echo.
+    echo *** HAY FALLOS: no se sube nada. Copia lo de arriba y pasaselo a Claude.
+    pause
+    exit /b 1
+)
+
+echo.
+echo ==^> 2/3 Commit
+if not exist "mensaje.txt" echo Cambios %date% %time% > "mensaje.txt"
+git add -A
+git commit -F "mensaje.txt"
+if errorlevel 1 (
+    echo.
+    echo *** No habia nada que subir o el commit fallo ^(mira el mensaje de arriba^).
+    pause
+    exit /b 1
+)
+
+echo.
+echo ==^> 3/3 Subiendo a GitHub
+git push
+if errorlevel 1 (
+    echo.
+    echo *** El push fallo. Prueba antes: git pull
+    pause
+    exit /b 1
+)
+
+del "mensaje.txt" 2>nul
+echo.
+echo LISTO: tests OK y subido. Esta ventana se cierra sola.
+timeout /t 5 >nul
