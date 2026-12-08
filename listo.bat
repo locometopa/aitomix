@@ -19,10 +19,17 @@ echo.
 echo ==^> 2/3 Commit
 if not exist "mensaje.txt" echo Cambios %date% %time% > "mensaje.txt"
 git add -A
+git diff --cached --quiet
+if not errorlevel 1 (
+    echo Nada nuevo que subir: todo estaba ya en GitHub.
+    del "mensaje.txt" 2>nul
+    timeout /t 5 >nul
+    exit /b 0
+)
 git commit -F "mensaje.txt"
 if errorlevel 1 (
     echo.
-    echo *** No habia nada que subir o el commit fallo ^(mira el mensaje de arriba^).
+    echo *** El commit fallo ^(mira el mensaje de arriba^).
     pause
     exit /b 1
 )
