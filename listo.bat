@@ -7,12 +7,17 @@ set "PY=.venv-build\Scripts\python.exe"
 if not exist ".venv-build\Scripts\python.exe" set "PY=py -3.13"
 
 echo ==^> 1/3 Tests automaticos
-%PY% tests\run_all.py
-if errorlevel 1 (
-    echo.
-    echo *** HAY FALLOS: no se sube nada. Copia lo de arriba y pasaselo a Claude.
-    pause
-    exit /b 1
+powershell -NoProfile -ExecutionPolicy Bypass -File installer\hay_verde.ps1
+if not errorlevel 1 (
+    echo Ya estaban en verde con estos mismos cambios: no se repiten.
+) else (
+    %PY% tests\run_all.py
+    if errorlevel 1 (
+        echo.
+        echo *** HAY FALLOS: no se sube nada. Copia lo de arriba y pasaselo a Claude.
+        pause
+        exit /b 1
+    )
 )
 
 echo.

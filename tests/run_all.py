@@ -11,6 +11,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 total_pass = total_fail = 0
@@ -26,8 +27,12 @@ def _clear_test_settings():
         pass
 
 
+ONLY = sys.argv[1:]          # e.g. python tests/run_all.py test_youtube  (only suites whose name contains it)
 for path in sorted(glob.glob(os.path.join(ROOT, "tests", "test_*.py"))):
+    if ONLY and not any(o in os.path.basename(path) for o in ONLY):
+        continue
     _clear_test_settings()
+    t_suite = time.time()
     env = dict(os.environ, AITOMIX_TEST_APPDATA=tempfile.mkdtemp(prefix="aitomix_test_"), SP=tempfile.gettempdir(),
                PYTHONIOENCODING="utf-8", PYTHONUTF8="1")   # tests print "\u2605" etc.; a pipe defaults to cp1252
     r = subprocess.run([sys.executable, "-u", path], cwd=ROOT, env=env, capture_output=True, text=True,
@@ -39,7 +44,7 @@ for path in sorted(glob.glob(os.path.join(ROOT, "tests", "test_*.py"))):
     total_pass += p
     total_fail += len(f) + (1 if crashed else 0)
     status = "OK " if not f and not crashed else "ERR"
-    print(f"[{status}] {os.path.basename(path)}: {p} PASS, {len(f)} FAIL" + (f" (exit {r.returncode})" if crashed else ""))
+    print(f"[{status}] {os.path.basename(path)}: {p} PASS, {len(f)} FAIL ({time.time() - t_suite:.0f} s)" + (f" (exit {r.returncode})" if crashed else ""), flush=True)
     for ln in f:
         print("      " + ln)
     if crashed:

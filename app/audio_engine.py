@@ -122,6 +122,119 @@ def decode_audio_file(path: str, excerpt_sec: float | None = None) -> tuple[np.n
     return np.ascontiguousarray(arr, dtype=np.float32), meta
 
 
+class LoadCancelled(Exception):
+    """A newer load for the same deck made this one pointless."""
+
+
+class _Overflow(Exception):
+    """The song turned out longer than the analysis said (should never happen for an unchanged file)."""
+
+
+def _name_meta(path: str) -> dict:
+    meta = {"title": "", "author": "", "path": path}
+    base = os.path.splitext(os.path.basename(path))[0]
+    if " - " in base:
+        author, title = base.split(" - ", 1)
+        meta["author"], meta["title"] = author.strip(), title.strip()
+    else:
+        meta["title"] = base
+    return meta
+
+
+def decode_progressive(path: str, expected: int, on_ready, first_sec: float = 6.0, cancelled=None):
+    """Like decode_audio_file, but decodes into ONE preallocated buffer and calls
+    on_ready(view, meta) as soon as `first_sec` seconds are in it, so the deck can start while the
+    rest is still being written (in place; the not-yet-decoded part is silence).
+    `expected` is the song length in samples (known from the analysis index).
+    Returns (samples, meta, ready_was_called); samples is a view of the buffer with the exact length."""
+    meta = _name_meta(path)
+    if not os.path.isfile(path):
+        raise RuntimeError(f"File not found: {path}")
+    buf = np.zeros((expected + 4 * SAMPLE_RATE, 2), dtype=np.float32)
+    filled, called = 0, False
+    first = int(first_sec * SAMPLE_RATE)
+
+    def put(arr):
+        nonlocal buf, filled, called
+        n = len(arr)
+        if filled + n > len(buf):
+            if called:                       # the deck already holds a view of the old buffer
+                raise _Overflow()
+            buf = np.concatenate([buf, np.zeros((max(n, 30 * SAMPLE_RATE), 2), dtype=np.float32)])
+        buf[filled:filled + n] = arr
+        filled += n
+        if not called and filled >= first:
+            called = True
+            on_ready(buf[:expected], meta)
+
+    try:
+        with av.open(path) as container:
+            stream = next((s for s in container.streams if s.type == "audio"), None)
+            if stream is None:
+                raise RuntimeError(f"No audio stream in {path}")
+            if not meta["author"]:
+                tags = {k.lower(): v for k, v in (container.metadata or {}).items()}
+                tags.update({k.lower(): v for k, v in (stream.metadata or {}).items()})
+                if tags.get("artist"):
+                    meta["author"] = tags["artist"].strip()
+                    if tags.get("title"):
+                        meta["title"] = tags["title"].strip()
+            resampler = av.AudioResampler(format="flt", layout="stereo", rate=SAMPLE_RATE)
+            try:
+                cc = stream.codec_context
+                fast = cc.format.name == "fltp" and cc.sample_rate == SAMPLE_RATE and cc.layout.nb_channels == 2
+            except Exception:
+                fast = False
+            for packet in container.demux(stream):
+                if cancelled is not None and cancelled():
+                    raise LoadCancelled()
+                try:
+                    frames = packet.decode()
+                except av.error.FFmpegError:
+                    continue
+                for frame in frames:
+                    if fast and frame.sample_rate == SAMPLE_RATE and frame.format.name == "fltp":
+                        put(frame.to_ndarray().T)
+                        continue
+                    for rf in resampler.resample(frame):
+                        put(rf.to_ndarray().reshape(-1, 2))
+            for rf in resampler.resample(None):
+                put(rf.to_ndarray().reshape(-1, 2))
+    except av.error.FFmpegError as e:
+        raise RuntimeError(f"Could not decode {os.path.basename(path)}: {e}") from e
+    if filled == 0:
+        raise RuntimeError(f"Could not decode {os.path.basename(path)}")
+    return buf[:filled], meta, called
+
+
+def analyse_progressive(path: str, on_ready, cancelled=None) -> dict:
+    """Deck.analyse, but a song already in the analysis index starts playing early:
+    on_ready(partial_dict) is called with the first seconds in place (same keys as analyse(), the
+    'samples' still being filled in); the returned dict is the final one. Unknown songs need the
+    whole decode to be analysed, so they go the normal way (no early call). Any thread."""
+    hit = None
+    if not is_stream_path(path):
+        try:
+            import analysis_cache
+            hit = analysis_cache.get().load(path)
+        except Exception:
+            hit = None
+    if hit is None or len(hit["wave"]) < 10:
+        return Deck.analyse(path)
+    hop = SAMPLE_RATE // WAVE_RATE
+    expected = len(hit["wave"]) * hop
+
+    def ready(view, meta):
+        on_ready({"path": path, "samples": view, "meta": meta, **hit})
+    try:
+        samples, meta, called = decode_progressive(path, expected, ready, cancelled=cancelled)
+    except _Overflow:
+        return Deck.analyse(path)
+    if abs(len(hit["wave"]) - len(samples) // hop) > 1 and not called:
+        return Deck.analyse(path)           # the stored analysis does not belong to this audio
+    return {"path": path, "samples": samples, "meta": meta, **hit}
+
+
 def wav_to_mp3(src: str, dst: str, bitrate: int = 320_000):
     """Encodes a recorded WAV to MP3 (LAME through PyAV), then deletes the WAV."""
     with av.open(src) as inp, av.open(dst, "w") as out:

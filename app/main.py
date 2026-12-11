@@ -20,7 +20,7 @@ def _perf(msg: str):
 
 
 import numpy as np
-from PySide6.QtCore import Qt, QRect, QPoint, QTimer, QEvent, QSettings, QTranslator, QLibraryInfo
+from PySide6.QtCore import Qt, QRect, QPoint, QTimer, QEvent, QSettings, QTranslator, QLibraryInfo, QObject, Signal
 from PySide6.QtGui import (
     QPainter,
     QPixmap,
@@ -39,6 +39,7 @@ from PySide6.QtWidgets import (QApplication, QWidget, QMessageBox, QLineEdit, QA
 
 from audio_engine import AudioEngine, SAMPLE_RATE, list_output_devices, is_stream_path
 import youtube
+import deckload
 from stems import StemManager
 from waveview import WaveformView
 from i18n_shortcuts import LanguagePack
@@ -81,6 +82,11 @@ def _fmt_mmss(sec: float) -> str:
     return f"{m:02d}:{s:02d}"
 
 
+class _LoadBridge(QObject):
+    """Hands the loader's worker-thread messages over to the GUI thread (queued signal)."""
+    got = Signal(str, int, int, object)
+
+
 class AtomixMP3Window(QWidget):
     """Pixel-accurate AtomixMP3 v2.3 Replica Window."""
 
@@ -111,6 +117,13 @@ class AtomixMP3Window(QWidget):
         self._trackdb_timer = QTimer(self)
         self._trackdb_timer.timeout.connect(self._remember_tracks)
         self._trackdb_timer.start(5000)
+        # Songs are decoded off the GUI thread (async_loads is switched on by main(); the tests and
+        # AutoMix load synchronously). An indexed song shows up after its first seconds ("partial").
+        self.async_loads = False
+        self._load_bridge = _LoadBridge(self)
+        self._load_bridge.got.connect(self._on_load_event)
+        self._loader = deckload.DeckLoader(lambda kind, chan, seq, payload: self._load_bridge.got.emit(kind, chan, seq, payload))
+        self._load_partial: dict[int, tuple[int, int]] = {}      # chan -> (request, deck.load_id) of a song already shown
         # YouTube songs are fetched into memory in the background, then loaded like a file
         self.yt_loader = youtube.Loader(self)
         self.yt_loader.progress.connect(self._on_yt_progress)
@@ -384,7 +397,7 @@ class AtomixMP3Window(QWidget):
         path = self.panels.pop_next_track()
         if not path:
             return False
-        self.load_track_to_deck(path, chan, force=True)
+        self.load_track_to_deck(path, chan, force=True, wait=True)
         d = self.engine.decks[chan]
         if d.samples is None or d.path != path:
             return False
@@ -684,7 +697,7 @@ class AtomixMP3Window(QWidget):
                     self._preload_pending.pop(c, None)
             threading.Thread(target=run, name=f"preload-{chan}", daemon=True).start()
 
-    def load_track_to_deck(self, path: str, chan: int, force: bool = False):
+    def load_track_to_deck(self, path: str, chan: int, force: bool = False, wait: bool | None = None):
         if chan == 0:
             # Choose paused deck first, else active deck
             if not self.engine.decks[1].playing:
@@ -713,6 +726,14 @@ class AtomixMP3Window(QWidget):
             return
         self.yt_loader.cancel(chan)      # the newest request for this deck wins
         getattr(self, "_preload_pending", {}).pop(chan, None)   # a user load beats the start-up preload
+        if wait is None:
+            wait = not self.async_loads
+        if not wait:
+            _perf(f"load deck {chan}: requested {os.path.basename(path)}")
+            self._loader.start(chan, path)   # decodes in a worker thread; the deck keeps playing meanwhile
+            return
+        self._loader.cancel(chan)            # a synchronous load beats any pending background one
+        self._load_partial.pop(chan, None)
         self.trackdb.remember(d)         # the song leaving the deck keeps its cues
         try:
             d.load(path, auto_gain_enabled=self.engine.auto_gain)
@@ -720,6 +741,9 @@ class AtomixMP3Window(QWidget):
             d.error_msg = self.lang.get("Errors", "BadFileMessage", "Imposible abrir el fichero")
             print(f"Load error on deck {chan}: {e}")
             return
+        self._after_load(path, chan, d)
+
+    def _after_load(self, path: str, chan: int, d, stems: bool = True):
         self.trackdb.apply(d)            # hot cues, cue, loop, beat grid from last time
         # A BPM typed by the user in the browser overrides the detected one
         if self.panels.bpm.is_manual(path):
@@ -729,8 +753,40 @@ class AtomixMP3Window(QWidget):
         if self.engine.auto_pitch_reset:
             d.pitch = 0.5
         self.panels.note_played(path)
-        self.stems.track_loaded(chan)
+        if stems:
+            self.stems.track_loaded(chan)
         self.update()
+
+    def _on_load_event(self, kind: str, chan: int, seq: int, payload):
+        """GUI thread: a background load reports (see deckload.py)."""
+        if not self._loader.is_current(chan, seq):
+            return                       # another song was loaded on this deck meanwhile
+        d = self.engine.decks[chan]
+        if kind == "failed":
+            d.error_msg = self.lang.get("Errors", "BadFileMessage", "Imposible abrir el fichero")
+            print(f"Load error on deck {chan}: {payload}")
+            self.update()
+            return
+        a = payload
+        path = a["path"]
+        _perf(f"load deck {chan}: {kind} {os.path.basename(path)}")
+        if kind == "partial":            # first seconds in: show it and let it play; stems wait for the end
+            self.trackdb.remember(d)
+            d.install(a, auto_gain_enabled=self.engine.auto_gain)
+            self._load_partial[chan] = (seq, d.load_id)
+            self._after_load(path, chan, d, stems=False)
+            return
+        part = self._load_partial.pop(chan, None)
+        if part is not None and part[0] == seq:
+            if d.load_id == part[1] and d.path == path:
+                with d.lock:             # same audio, now complete and with its exact length
+                    d.samples = a["samples"]
+                self.stems.track_loaded(chan)
+                self.update()
+            return
+        self.trackdb.remember(d)         # a song that had to be analysed first: installed in one go
+        d.install(a, auto_gain_enabled=self.engine.auto_gain)
+        self._after_load(path, chan, d)
 
     def _remember_tracks(self):
         changed = False
@@ -2038,6 +2094,7 @@ def main():
             "si se desean abrir varias ventanas de AtomixMP3 a la vez"))
         return
     win = AtomixMP3Window(assets_dir())
+    win.async_loads = True            # the real app never freezes while a song loads
     _perf("window built")
     win.show()
     QTimer.singleShot(0, lambda: _perf("window visible, event loop running"))

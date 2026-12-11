@@ -382,6 +382,9 @@ partir grabación, paneles y más.
 ## 22. Novedades por versión
 
 ### 1.0.26
+- **Las canciones se cargan sin congelar el programa**: al cargar, el plato sigue con lo que sonaba y la
+  nueva aparece en cuanto está lista. Las que ya están en el índice de análisis (apartado de
+  *Analizar todo*) pueden sonar tras los primeros segundos, mientras el resto termina de leerse.
 - **Carga más rápida**: los MP3 y AAC se decodifican sin pasos de más (mismo sonido, menos espera).
 
 ### 1.0.20

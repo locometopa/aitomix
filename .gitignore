@@ -9,3 +9,8 @@ assets/models/*.onnx
 # carpetas apartadas para borrar a mano
 _to_delete*/
 mensaje.txt
+perf.txt
+resultado.txt
+resultado.tmp
+resultado.out
+resultado.err

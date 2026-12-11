@@ -81,6 +81,9 @@ if importlib.util.find_spec("onnxruntime"):
     stems.demucs_available = real_avail
     mgr.allow_download = False
     os.remove(dest)
+    t = time.time()
+    while mgr.model.running and time.time() - t < 10:   # the earlier download thread may still be finishing
+        time.sleep(0.02)
     ok(mgr.model.needed() and not mgr.model.running, "allow_download=False (self-test) never downloads")
 else:
     print("PASS (onnxruntime not installed: manager hook skipped)")

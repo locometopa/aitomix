@@ -1,5 +1,5 @@
-"""Generates installer/aitomix.ico (multi-size): a modern rounded tile with a vinyl disc
-in the AITOMIX colours (navy / lavender / yellow). Run: python make_icon.py [out.ico]"""
+"""Generates installer/aitomix.ico (multi-size) from installer/aitomix_logo.png; if that file is
+missing it draws the old vinyl-disc tile. Run: python make_icon.py [out.ico]"""
 import os
 import sys
 
@@ -64,6 +64,7 @@ def disc(size: int) -> Image.Image:
 
 if __name__ == "__main__":
     out = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "aitomix.ico")
-    big = disc(256)
+    logo = os.path.join(HERE, "aitomix_logo.png")      # the real AITOMIX logo (transparent corners)
+    big = Image.open(logo).convert("RGBA").resize((256, 256), Image.LANCZOS) if os.path.isfile(logo) else disc(256)
     big.save(out, sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
     print(out)

@@ -262,8 +262,14 @@ if online and yt.available():
         path = P.yt_table.item(0, 0).data(Qt.ItemDataRole.UserRole)
         t0 = time.time()
         win.load_track_to_deck(path, 1)
-        ok(pump(90, lambda: d1.path == path and d1.samples is not None),
-           f"real song loaded into memory and onto deck A in {time.time() - t0:.1f} s (BPM {d1.bpm:.1f})")
+        loaded = pump(90, lambda: d1.path == path and d1.samples is not None)
+        # YouTube itself refusing, failing or being slow is not a fault of the program: report it, don't fail
+        service = {main.extra_string(P.lang, k) for k in ("YtErrNetwork", "YtErrUnavailable", "YtErrUpdated", "YtErrFailed", "ScErrPreview")}
+        busy = main.extra_string(P.lang, "YtLoading")
+        if not loaded and (d1.error_msg in service or d1.error_msg.startswith(busy)):
+            print(f"SKIP real song: YouTube did not deliver it in time ({d1.error_msg!r})", flush=True)
+        else:
+            ok(loaded, f"real song loaded into memory and onto deck A in {time.time() - t0:.1f} s (BPM {d1.bpm:.1f}, deck message {d1.error_msg!r})")
         ok(not any(f.endswith((".webm", ".m4a", ".opus")) for _, _, fs in os.walk(os.environ["APPDATA"]) for f in fs),
            "no audio file written")
     # real SoundCloud
