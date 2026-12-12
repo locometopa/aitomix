@@ -37,7 +37,7 @@ from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import (QApplication, QWidget, QMessageBox, QLineEdit, QAbstractSpinBox, QToolTip,
                                QProgressDialog, QAbstractItemView)
 
-from audio_engine import AudioEngine, SAMPLE_RATE, list_output_devices, is_stream_path
+from audio_engine import AudioEngine, SAMPLE_RATE, list_output_devices, is_stream_path, preload_scipy
 import youtube
 import deckload
 from stems import StemManager
@@ -2078,6 +2078,9 @@ def main():
         _set_app_icon(app)
         sys.exit(_selftest(app))
     _fit_to_screen()
+    # scipy.signal es lo mas pesado de importar (~0,4 s): lo cargamos en segundo plano
+    # para que la ventana salga antes; estara listo mucho antes de que suene nada.
+    threading.Thread(target=preload_scipy, name="preload-scipy", daemon=True).start()
     _perf("imports done, creating QApplication")
     app = QApplication(sys.argv)
     _set_app_icon(app)

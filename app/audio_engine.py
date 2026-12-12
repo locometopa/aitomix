@@ -8,10 +8,26 @@ import av
 import numpy as np
 import sounddevice as sd
 from pylibrb import RubberBandStretcher, Option as RBOption
-from scipy.signal import lfilter
+lfilter = None   # scipy.signal.lfilter; se carga en segundo plano al arrancar (preload_scipy)
 
 import fxdsp
 from PySide6.QtCore import QObject, Signal
+
+
+def _ensure_lfilter():
+    """Devuelve scipy.signal.lfilter; lo importa al momento si el precalentado no termino aun."""
+    global lfilter
+    if lfilter is None:
+        from scipy.signal import lfilter as _lf
+        lfilter = _lf
+    return lfilter
+
+
+def preload_scipy():
+    """Carga scipy.signal (unos 0,4 s) en segundo plano al arrancar: la ventana sale antes
+    y el hilo de audio no se para la primera vez que aplica el filtro o el ecualizador."""
+    _ensure_lfilter()
+    fxdsp._ensure_lfilter()
 
 SAMPLE_RATE = 44100
 BLOCK_FRAMES = 512        # audio callback block (11.6 ms)
@@ -1108,9 +1124,12 @@ class Deck:
                                    1.0 / (1.0 + 0.09 * (q - 0.7)))
             self._filter_key = key
         (b1, a1), (b2, a2), comp = self._filter_coeffs
+        lf = lfilter
+        if lf is None:
+            return out   # scipy aun cargando: un instante sin filtro (inaudible), nunca importar aqui
         for ch in range(2):
-            y, self._zi_filter[:, ch] = lfilter(b1, a1, out[:, ch], zi=self._zi_filter[:, ch])
-            out[:, ch], self._zi_filter2[:, ch] = lfilter(b2, a2, y, zi=self._zi_filter2[:, ch])
+            y, self._zi_filter[:, ch] = lf(b1, a1, out[:, ch], zi=self._zi_filter[:, ch])
+            out[:, ch], self._zi_filter2[:, ch] = lf(b2, a2, y, zi=self._zi_filter2[:, ch])
         out *= comp
         return out
 
@@ -1271,13 +1290,14 @@ class Deck:
                     out = rolled
 
             # 3-band EQ (in 'Modo EQ: Stems' the knobs act on the stems instead, see stem_targets)
-            if eq_enabled and not self.eq_stems:
+            if eq_enabled and not self.eq_stems and lfilter is not None:
                 if self._eq_dirty:
                     self._update_eq_coeffs()
+                lf = lfilter
                 for ch in range(2):
-                    y, self._zi_low[:, ch] = lfilter(self._b_low, self._a_low, out[:, ch], zi=self._zi_low[:, ch])
-                    y, self._zi_mid[:, ch] = lfilter(self._b_mid, self._a_mid, y, zi=self._zi_mid[:, ch])
-                    y, self._zi_high[:, ch] = lfilter(self._b_high, self._a_high, y, zi=self._zi_high[:, ch])
+                    y, self._zi_low[:, ch] = lf(self._b_low, self._a_low, out[:, ch], zi=self._zi_low[:, ch])
+                    y, self._zi_mid[:, ch] = lf(self._b_mid, self._a_mid, y, zi=self._zi_mid[:, ch])
+                    y, self._zi_high[:, ch] = lf(self._b_high, self._a_high, y, zi=self._zi_high[:, ch])
                     out[:, ch] = y
 
             if self.fx_filter:
@@ -1403,6 +1423,8 @@ class AudioEngine(QObject):
 
     def __init__(self):
         super().__init__()
+        if lfilter is None:   # calienta scipy en segundo plano (no en el hilo de audio)
+            threading.Thread(target=preload_scipy, name="preload-scipy", daemon=True).start()
         self.decks = {1: Deck(1), 2: Deck(2)}
         self.crossfader = 0.5  # 0.0 = Deck 1, 1.0 = Deck 2
         self.master_gain = 1.0    # master volume (controller MAIN knob)

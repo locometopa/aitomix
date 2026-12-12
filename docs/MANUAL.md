@@ -386,6 +386,8 @@ partir grabación, paneles y más.
   nueva aparece en cuanto está lista. Las que ya están en el índice de análisis (apartado de
   *Analizar todo*) pueden sonar tras los primeros segundos, mientras el resto termina de leerse.
 - **Carga más rápida**: los MP3 y AAC se decodifican sin pasos de más (mismo sonido, menos espera).
+- **Arranque más rápido**: la parte más pesada de cargar (los filtros de sonido) se prepara en segundo
+  plano, así la ventana aparece antes. El ecualizador y los efectos funcionan igual desde el primer momento.
 
 ### 1.0.20
 - **Buscar sin avisos**: al buscar en YouTube con canciones cargadas ya no pregunta si quieres

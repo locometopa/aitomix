@@ -11,7 +11,16 @@ deck lock held). Parameters are normalised 0..1 like the older effects in audio_
 import math
 
 import numpy as np
-from scipy.signal import lfilter
+
+lfilter = None   # scipy.signal.lfilter; lo carga audio_engine.preload_scipy() en segundo plano
+
+
+def _ensure_lfilter():
+    global lfilter
+    if lfilter is None:
+        from scipy.signal import lfilter as _lf
+        lfilter = _lf
+    return lfilter
 
 SR = 44100
 
@@ -91,10 +100,13 @@ class Phaser:
         t = math.tan(math.pi * f / SR)
         a = (t - 1.0) / (t + 1.0)
         b, aa = np.array([a, 1.0]), np.array([1.0, a])
+        lf = lfilter
+        if lf is None:
+            return out   # scipy aun cargando: un instante sin faser (inaudible)
         y = out.astype(np.float64)
         for s in range(self.STAGES):
             for ch in range(2):
-                y[:, ch], self.zi[s, ch] = lfilter(b, aa, y[:, ch], zi=self.zi[s, ch])
+                y[:, ch], self.zi[s, ch] = lf(b, aa, y[:, ch], zi=self.zi[s, ch])
         mix = 0.5 * depth_v + 0.2
         return (out * (1.0 - mix) + y.astype(np.float32) * mix).astype(np.float32)
 
