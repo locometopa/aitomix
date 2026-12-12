@@ -221,11 +221,22 @@ python app\main.py
 ## Pruebas
 
 ```powershell
-python tests\run_all.py
+python tests\run_all.py              :: todas
+python tests\run_all.py --rapidas    :: solo las rapidas y deterministas
+python tests\run_all.py --lentas     :: solo las lentas o sensibles al reloj/red
 ```
 
 Usan un `%APPDATA%` temporal y una clave de registro aparte; abren la tarjeta de sonido real
 pero sin sonar.
+
+Las suites estan repartidas en dos grupos (ver `LENTAS` en `tests/run_all.py`): las **rapidas**
+tardan segundos y son deterministas; las **lentas** (`async_load`, `youtube`, `model_download`,
+`stems_wave_skins`) dependen del reloj o de internet, asi que se **reintentan una vez** antes de
+darse por falladas. El vigilante (`vigilar_tests.bat`) pasa primero las rapidas y, solo si van en
+verde, las lentas, de modo que un fallo real se ve enseguida en `resultado.txt`.
+
+`tests/vm/` son sustitutos (de la tarjeta de sonido y de Qt) que **solo** se usan en Linux para
+poder pasar las pruebas de logica sin interfaz; en Windows no intervienen.
 
 ## Generar el instalador
 
