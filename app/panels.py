@@ -2075,12 +2075,19 @@ class AtomixBrowserPanels(QStackedWidget):
         self._ui_timer.timeout.connect(self._on_tick)
         self._ui_timer.start(90)
 
-        self._open_start_folder()
-        self._load_library()
         self._theme_children()
-
         self.apply_scratch_mode()
         self.retranslate()
+        # Rellenar la lista inicial y la biblioteca cuesta ~1 s y no hace falta para que la
+        # ventana aparezca: se hace justo despues de mostrarla (en las pruebas/selftest, al momento).
+        if os.environ.get("QT_QPA_PLATFORM") == "offscreen":
+            self._startup_fill()
+        else:
+            QTimer.singleShot(0, self._startup_fill)
+
+    def _startup_fill(self):
+        self._open_start_folder()
+        self._load_library()
 
     def apply_skin(self, browser_spec):
         """Re-styles the browser panels with a new skin's <browser> colours/fonts."""

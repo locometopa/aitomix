@@ -108,6 +108,7 @@ class AtomixMP3Window(QWidget):
         # Audio Engine
         self.engine = AudioEngine()
         self.engine.start()
+        _perf("  engine started")
         self.stems = StemManager(self.engine, self)
         self.stems.allow_download = not selftest   # the build's self-test never downloads the model
         self.pad_mode = {1: "hotcue", 2: "hotcue"}   # pads: hotcue / loop / sample / effect (skin + controller)
@@ -164,9 +165,11 @@ class AtomixMP3Window(QWidget):
         self.skin_path = os.path.join(assets_dir, "Skins", "Default.xml")
         self.skin: AtomixSkin = parse_atomix_skin(self.skin_path)
         self.setFixedSize(self.skin.width, self.skin.height)
+        _perf("  skin parsed")
 
         # Embedded Browser Panels inside <browser> rect
         self.panels = AtomixBrowserPanels(self.engine, self.lang, assets_dir, self.skin.browser, self)
+        _perf("  panels built")
         self.panels.fx_theme.model_progress = lambda: self.stems.download_progress
         self.panels.settings_ids = lambda: (SETTINGS_ORG, SETTINGS_APP)
 
@@ -202,6 +205,7 @@ class AtomixMP3Window(QWidget):
         if not selftest:
             self.midi.scan()
         self._shown_ai_device = ""
+        _perf("  midi scanned")
         self.stems.changed.connect(self._on_stems_changed)
         self.panels.setGeometry(self.skin.browser.x, self.skin.browser.y, self.skin.browser.w, self.skin.browser.h)
         self.panels.load_track.connect(self.load_track_to_deck)
@@ -222,6 +226,7 @@ class AtomixMP3Window(QWidget):
             self.load_settings()
         self._install_qt_translation()
         self._apply_stem_options()
+        _perf("  settings loaded")
         self.panels.options_changed.connect(self._apply_stem_options)
 
         # The real app starts with both decks empty. Only the self-test and the test suites

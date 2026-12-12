@@ -381,18 +381,21 @@ partir grabación, paneles y más.
 
 ## 22. Novedades por versión
 
-### 1.0.26
-- **Las canciones se cargan sin congelar el programa**: al cargar, el plato sigue con lo que sonaba y la
-  nueva aparece en cuanto está lista. Las que ya están en el índice de análisis (apartado de
-  *Analizar todo*) pueden sonar tras los primeros segundos, mientras el resto termina de leerse.
-- **Carga más rápida**: los MP3 y AAC se decodifican sin pasos de más (mismo sonido, menos espera).
-- **Arranque más rápido**: la parte más pesada de cargar (los filtros de sonido) se prepara en segundo
-  plano, así la ventana aparece antes. El ecualizador y los efectos funcionan igual desde el primer momento.
+### 1.0.27
+- **Arranque más rápido**: los filtros de sonido se preparan en segundo plano y la lista de canciones y
+  la biblioteca se rellenan justo después de mostrar la ventana, así el programa aparece casi un segundo
+  antes. El ecualizador, los efectos y las listas funcionan igual en cuanto están.
 - **La separación de IA ya no entrecorta la música**: el proceso que separa las pistas trabaja con
   prioridad más baja, así la reproducción va fina aunque esté separando.
 - **Índice de análisis por disco**: cada disco guarda su propio índice (en una carpeta oculta `.aitomix`);
   el disco del sistema sigue con el índice de siempre. Si llevas un disco de música a otro PC, sus
   canciones ya salen analizadas sin rehacer el trabajo.
+
+### 1.0.26
+- **Las canciones se cargan sin congelar el programa**: al cargar, el plato sigue con lo que sonaba y la
+  nueva aparece en cuanto está lista. Las que ya están en el índice de análisis (apartado de
+  *Analizar todo*) pueden sonar tras los primeros segundos, mientras el resto termina de leerse.
+- **Carga más rápida**: los MP3 y AAC se decodifican sin pasos de más (mismo sonido, menos espera).
 
 ### 1.0.20
 - **Buscar sin avisos**: al buscar en YouTube con canciones cargadas ya no pregunta si quieres
