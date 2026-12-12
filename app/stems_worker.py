@@ -15,9 +15,24 @@ import os
 import sys
 
 
+def _lower_process_priority():
+    """Baja la prioridad de este proceso separador para que la reproduccion nunca se corte:
+    aunque Demucs use varios nucleos, el audio (en el proceso padre) gana el reparto de CPU."""
+    try:
+        if os.name == "nt":
+            import ctypes
+            # BELOW_NORMAL_PRIORITY_CLASS = 0x00004000
+            ctypes.windll.kernel32.SetPriorityClass(ctypes.windll.kernel32.GetCurrentProcess(), 0x4000)
+        else:
+            os.nice(10)
+    except (OSError, AttributeError, ValueError):
+        pass
+
+
 def run(conn, cancel, prefer_gpu: bool, num_threads: int | None, app_dir: str):
     if app_dir and app_dir not in sys.path:
         sys.path.insert(0, app_dir)
+    _lower_process_priority()
     from multiprocessing import shared_memory
 
     import numpy as np
