@@ -381,6 +381,10 @@ partir grabación, paneles y más.
 
 ## 22. Novedades por versión
 
+### 1.0.28
+- **Icono nuevo del programa**: la "A" con órbitas de átomo en amarillo vivo, más limpia y reconocible.
+- **Nueva skin «Blanco»**: el mismo diseño del skin clásico pero en claro (plata/blanco), con el texto de las listas en oscuro para que se lea bien. Está en Opciones → Cambiar Skin.
+
 ### 1.0.27
 - **Arranque más rápido**: los filtros de sonido se preparan en segundo plano y la lista de canciones y
   la biblioteca se rellenan justo después de mostrar la ventana, así el programa aparece casi un segundo
