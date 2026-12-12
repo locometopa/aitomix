@@ -1124,9 +1124,7 @@ class Deck:
                                    1.0 / (1.0 + 0.09 * (q - 0.7)))
             self._filter_key = key
         (b1, a1), (b2, a2), comp = self._filter_coeffs
-        lf = lfilter
-        if lf is None:
-            return out   # scipy aun cargando: un instante sin filtro (inaudible), nunca importar aqui
+        lf = lfilter or _ensure_lfilter()
         for ch in range(2):
             y, self._zi_filter[:, ch] = lf(b1, a1, out[:, ch], zi=self._zi_filter[:, ch])
             out[:, ch], self._zi_filter2[:, ch] = lf(b2, a2, y, zi=self._zi_filter2[:, ch])
@@ -1290,10 +1288,10 @@ class Deck:
                     out = rolled
 
             # 3-band EQ (in 'Modo EQ: Stems' the knobs act on the stems instead, see stem_targets)
-            if eq_enabled and not self.eq_stems and lfilter is not None:
+            if eq_enabled and not self.eq_stems:
                 if self._eq_dirty:
                     self._update_eq_coeffs()
-                lf = lfilter
+                lf = lfilter or _ensure_lfilter()
                 for ch in range(2):
                     y, self._zi_low[:, ch] = lf(self._b_low, self._a_low, out[:, ch], zi=self._zi_low[:, ch])
                     y, self._zi_mid[:, ch] = lf(self._b_mid, self._a_mid, y, zi=self._zi_mid[:, ch])

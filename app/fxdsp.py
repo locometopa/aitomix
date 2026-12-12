@@ -100,10 +100,8 @@ class Phaser:
         t = math.tan(math.pi * f / SR)
         a = (t - 1.0) / (t + 1.0)
         b, aa = np.array([a, 1.0]), np.array([1.0, a])
-        lf = lfilter
-        if lf is None:
-            return out   # scipy aun cargando: un instante sin faser (inaudible)
         y = out.astype(np.float64)
+        lf = lfilter or _ensure_lfilter()
         for s in range(self.STAGES):
             for ch in range(2):
                 y[:, ch], self.zi[s, ch] = lf(b, aa, y[:, ch], zi=self.zi[s, ch])
