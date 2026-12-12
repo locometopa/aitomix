@@ -388,6 +388,11 @@ partir grabación, paneles y más.
 - **Carga más rápida**: los MP3 y AAC se decodifican sin pasos de más (mismo sonido, menos espera).
 - **Arranque más rápido**: la parte más pesada de cargar (los filtros de sonido) se prepara en segundo
   plano, así la ventana aparece antes. El ecualizador y los efectos funcionan igual desde el primer momento.
+- **La separación de IA ya no entrecorta la música**: el proceso que separa las pistas trabaja con
+  prioridad más baja, así la reproducción va fina aunque esté separando.
+- **Índice de análisis por disco**: cada disco guarda su propio índice (en una carpeta oculta `.aitomix`);
+  el disco del sistema sigue con el índice de siempre. Si llevas un disco de música a otro PC, sus
+  canciones ya salen analizadas sin rehacer el trabajo.
 
 ### 1.0.20
 - **Buscar sin avisos**: al buscar en YouTube con canciones cargadas ya no pregunta si quieres
