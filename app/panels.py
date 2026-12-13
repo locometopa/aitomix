@@ -2,6 +2,7 @@ import collections
 import glob
 import json
 import os
+import re
 import random
 import shutil
 import threading
@@ -905,106 +906,158 @@ def extra_string(lang, key: str) -> str:
 
 # ---------- Classic Win32-style Dialogs ----------
 
+_SOUND_ALIASES = ("asignador de sonido microsoft", "microsoft sound mapper",
+                  "controlador primario de sonido", "primary sound driver")
+_API_RANK = {"asio": 0, "windows wasapi": 1, "windows directsound": 2, "mme": 3, "windows wdm-ks": 4}
+_BT_RE = re.compile(r"bluetooth|hands-?free|a2dp|airpods|\bbuds\b|\bbt\d", re.I)
+
+
+def group_output_devices(devs, all_apis: bool = False):
+    """Una entrada por aparato fisico: [(indice, nombre, canales, (indices del mismo aparato))].
+
+    Windows ensena cada tarjeta 3 o 4 veces (MME, DirectSound, WASAPI...). Aqui se agrupan por nombre
+    (MME corta los nombres a 31 letras, asi que se comparan las primeras 28) y se queda la mejor via:
+    ASIO > WASAPI > DirectSound > MME. Los alias de Windows (Asignador de sonido...) se quitan.
+    Con all_apis=True se devuelven todas las entradas tal cual, con la via entre parentesis."""
+    if all_apis:
+        return [(i, lab, ch, (i,)) for i, lab, ch in devs]
+    groups: dict[str, list] = {}
+    order: list[str] = []
+    for i, lab, ch in devs:
+        cut = lab.rfind(" (")
+        name, api = (lab[:cut], lab[cut + 2:-1]) if cut > 0 and lab.endswith(")") else (lab, "")
+        if name.lower().startswith(_SOUND_ALIASES):
+            continue
+        key = name.lower().strip()[:28]
+        if key not in groups:
+            groups[key] = []
+            order.append(key)
+        groups[key].append((_API_RANK.get(api.lower(), 5), -len(name), i, name, ch))
+    out = []
+    for key in order:
+        members = sorted(groups[key])
+        _, _, i, name, ch = members[0]
+        out.append((i, name, ch, tuple(m[2] for m in members)))
+    return out
+
+
 class SoundConfigDialog(QDialog):
-    """Sound configuration as in the original: top row = sound card(s), bottom row = outputs.
+    """Ventana de sonido sencilla: donde suena, como se usa (altavoces / auriculares) y el retardo.
 
-    Plus what a modern card setup needs: per-output device selection, buffer size,
-    WASAPI exclusive mode, pre-listen level / cue mix, and test tones.
-    """
+    Cada tarjeta sale una sola vez (ver group_output_devices); lo raro (mesa de mezclas externa,
+    tarjeta partida en mono, vias de Windows, WASAPI exclusivo, microfono) va en Opciones avanzadas.
+    Un contador en vivo ensena los cortes de audio para comprobar al momento si un cambio los quita."""
 
-    CARDS = [("1card", "bmp_200.png", "1 tarjeta"), ("4ch", "bmp_201.png", "1 tarjeta multicanal (4 salidas)"),
-             ("2cards", "bmp_202.png", "2 tarjetas")]
-    OUTPUTS = [("master", "bmp_203.png", "Solo altavoces"), ("headphones", "bmp_204.png", "Altavoces + auriculares"),
-               ("mixer", "bmp_205.png", "Mesa de mezclas externa")]
-    BUFFERS = [(256, "256 (5,8 ms)"), (512, "512 (11,6 ms)"), (1024, "1024 (23 ms)"), (2048, "2048 (46 ms)")]
+    # (clave "tarjeta:salidas", texto del desplegable, explicacion, avanzado)
+    MODES = [
+        ("1card:master", "Solo altavoces (o solo auriculares)", "Todo suena por una sola salida.", False),
+        ("2cards:headphones", "Altavoces + auriculares, cada uno en su tarjeta",
+         "Altavoces: la mezcla que oye la gente. Auriculares: lo que preescuchas.", False),
+        ("4ch:headphones", "Altavoces + auriculares en una tarjeta de 4 salidas",
+         "Salidas 1-2 = altavoces, salidas 3-4 = auriculares (ambas en estereo).", False),
+        ("1card:headphones", "Altavoces + auriculares en una tarjeta normal (cada uno en mono)",
+         "Una tarjeta partida en dos: Izquierdo = Master (mono), Derecho = PreEscucha (mono).", True),
+        ("4ch:master", "Tarjeta de 4 salidas, solo altavoces", "La mezcla sale por las salidas 1-2.", True),
+        ("4ch:mixer", "Mesa de mezclas externa · tarjeta de 4 salidas",
+         "Salidas 1-2 = Plato 1, salidas 3-4 = Plato 2 (estereo, sin crossfader).", True),
+        ("2cards:mixer", "Mesa de mezclas externa · dos tarjetas",
+         "Tarjeta 1 = Plato 1, Tarjeta 2 = Plato 2 (sin crossfader).", True),
+        ("1card:mixer", "Mesa de mezclas externa · una tarjeta partida (mono)",
+         "Izquierdo = Plato 1, Derecho = Plato 2 (mono, sin crossfader).", True),
+    ]
+    BUFFERS = [(256, "Minimo (6 ms) · puede cortar"), (512, "Bajo (12 ms)"),
+               (1024, "Normal (23 ms) · recomendado"), (2048, "Muy estable (46 ms)")]
 
     def __init__(self, engine, ui_dir: str, lang=None, parent=None):
         super().__init__(parent)
         self.engine = engine
         w = (lambda k, d: lang.win("SoundConfig", k, d)) if lang else (lambda k, d: d)
-        self.setWindowTitle(w("Title", "Elija su configuración"))
-        self.setMinimumWidth(560)
+        self.setWindowTitle("Sonido")
+        self.setMinimumWidth(520)
+        self._devs = list_output_devices(with_channels=True)  # [(indice, 'Nombre (Via)', canales)]
         lay = QVBoxLayout(self)
+        grid = QGridLayout()
+        grid.setColumnStretch(1, 1)
+        r = 0
 
-        self.card_group = QButtonGroup(self)
-        self.out_group = QButtonGroup(self)
-        for group, items, current in ((self.card_group, self.CARDS, engine.card_mode),
-                                      (self.out_group, self.OUTPUTS, engine.out_mode)):
-            row = QHBoxLayout()
-            for i, (key, bmp, label) in enumerate(items):
-                col = QVBoxLayout()
-                pic = QLabel()
-                pm = QPixmap(os.path.join(ui_dir, bmp))
-                if not pm.isNull():
-                    pic.setPixmap(pm)
-                pic.setAlignment(Qt.AlignmentFlag.AlignCenter)
-                pic.setCursor(Qt.CursorShape.PointingHandCursor)
-                rb = QRadioButton(label)
-                group.addButton(rb, i)
-                pic.mousePressEvent = lambda e, rb=rb: rb.setChecked(True)
-                col.addWidget(pic)
-                col.addWidget(rb, 0, Qt.AlignmentFlag.AlignHCenter)
-                row.addLayout(col)
-                if key == current:
-                    rb.setChecked(True)
-            if group.checkedId() < 0:
-                group.button(0).setChecked(True)
-            lay.addLayout(row)
-
+        grid.addWidget(QLabel("Como lo usas:"), r, 0)
+        self.cmb_mode = QComboBox()
+        grid.addWidget(self.cmb_mode, r, 1, 1, 2)
+        r += 1
         self.lbl_desc = QLabel()
         self.lbl_desc.setWordWrap(True)
-        self.lbl_desc.setStyleSheet("font-weight: bold; padding: 4px;")
-        lay.addWidget(self.lbl_desc)
+        self.lbl_desc.setStyleSheet("color: #9AA3B8;")
+        grid.addWidget(self.lbl_desc, r, 1, 1, 2)
+        r += 1
 
-        devs = list_output_devices(with_channels=True)  # [(index, label, max channels)]
-        grid = QGridLayout()
-        self.lbl_dev1 = QLabel(w("Label1", "Tarjeta de sonido") + ":")
+        self.lbl_dev1 = QLabel("Altavoces en:")
         self.cmb_dev = QComboBox()
-        self.lbl_dev2 = QLabel(w("Label2", "Tarjeta de sonido 2") + ":")
-        self.cmb_dev2 = QComboBox()
-        for dev_idx, label, ch in devs:
-            self.cmb_dev.addItem(f"{label} · {ch} canales", (dev_idx, ch))
-            self.cmb_dev2.addItem(f"{label} · {ch} canales", (dev_idx, ch))
-        self._select(self.cmb_dev, engine.output_device)
-        self._select(self.cmb_dev2, engine.cue_device)
         self.btn_test_a = QPushButton("Probar")
-        self.btn_test_b = QPushButton("Probar")
         self.btn_test_a.clicked.connect(lambda: self._test("a"))
+        grid.addWidget(self.lbl_dev1, r, 0)
+        grid.addWidget(self.cmb_dev, r, 1)
+        grid.addWidget(self.btn_test_a, r, 2)
+        r += 1
+        self.lbl_dev2 = QLabel("Auriculares en:")
+        self.cmb_dev2 = QComboBox()
+        self.btn_test_b = QPushButton("Probar")
         self.btn_test_b.clicked.connect(lambda: self._test("b"))
-        grid.addWidget(self.lbl_dev1, 0, 0)
-        grid.addWidget(self.cmb_dev, 0, 1)
-        grid.addWidget(self.btn_test_a, 0, 2)
-        grid.addWidget(self.lbl_dev2, 1, 0)
-        grid.addWidget(self.cmb_dev2, 1, 1)
-        grid.addWidget(self.btn_test_b, 1, 2)
-        grid.setColumnStretch(1, 1)
+        grid.addWidget(self.lbl_dev2, r, 0)
+        grid.addWidget(self.cmb_dev2, r, 1)
+        grid.addWidget(self.btn_test_b, r, 2)
+        r += 1
+        self.lbl_bt = QLabel("Parece un aparato Bluetooth: anade retardo y puede dar cortes. "
+                             "Para pinchar, mejor con cable.")
+        self.lbl_bt.setWordWrap(True)
+        self.lbl_bt.setStyleSheet("color: #FFB020;")
+        grid.addWidget(self.lbl_bt, r, 1, 1, 2)
+        r += 1
 
-        grid.addWidget(QLabel("Buffer (muestras):"), 2, 0)
-        self.cmb_buf = QComboBox()
-        for n, label in self.BUFFERS:
-            self.cmb_buf.addItem(label, n)
-        self.cmb_buf.setCurrentIndex(max(0, self.cmb_buf.findData(engine.block_frames)))
-        grid.addWidget(self.cmb_buf, 2, 1)
-        self.chk_excl = QCheckBox("WASAPI exclusivo (mínima latencia; la tarjeta queda solo para AITOMIX)")
-        self.chk_excl.setChecked(engine.wasapi_exclusive)
-        grid.addWidget(self.chk_excl, 3, 0, 1, 3)
-
-        self.lbl_cue_vol = QLabel("Volumen PreEscucha:")
+        self.lbl_cue_vol = QLabel("Volumen auriculares:")
         self.sld_cue_vol = QSlider(Qt.Orientation.Horizontal)
         self.sld_cue_vol.setRange(0, 100)
         self.sld_cue_vol.setValue(int(engine.cue_volume * 100))
         self.sld_cue_vol.valueChanged.connect(lambda v: setattr(engine, "cue_volume", v / 100.0))
-        self.lbl_cue_mix = QLabel("Mezcla PreEscucha / Master:")
+        self.lbl_cue_mix = QLabel("En auriculares: preescucha / mezcla:")
         self.sld_cue_mix = QSlider(Qt.Orientation.Horizontal)
         self.sld_cue_mix.setRange(0, 100)
         self.sld_cue_mix.setValue(int(engine.cue_mix * 100))
         self.sld_cue_mix.valueChanged.connect(lambda v: setattr(engine, "cue_mix", v / 100.0))
-        grid.addWidget(self.lbl_cue_vol, 4, 0)
-        grid.addWidget(self.sld_cue_vol, 4, 1, 1, 2)
-        grid.addWidget(self.lbl_cue_mix, 5, 0)
-        grid.addWidget(self.sld_cue_mix, 5, 1, 1, 2)
+        grid.addWidget(self.lbl_cue_vol, r, 0)
+        grid.addWidget(self.sld_cue_vol, r, 1, 1, 2)
+        r += 1
+        grid.addWidget(self.lbl_cue_mix, r, 0)
+        grid.addWidget(self.sld_cue_mix, r, 1, 1, 2)
+        r += 1
 
-        # Microphone (talkover): choose the input card and its volume; turn it on in Opciones -> Micrófono
+        grid.addWidget(QLabel("Retardo del sonido:"), r, 0)
+        self.cmb_buf = QComboBox()
+        for n, label in self.BUFFERS:
+            self.cmb_buf.addItem(label, n)
+        self.cmb_buf.setCurrentIndex(max(0, self.cmb_buf.findData(engine.block_frames)))
+        grid.addWidget(self.cmb_buf, r, 1, 1, 2)
+        r += 1
+        hint = QLabel("Si oyes cortes, sube un escalon.")
+        hint.setStyleSheet("color: #9AA3B8;")
+        grid.addWidget(hint, r, 1, 1, 2)
+        lay.addLayout(grid)
+
+        # ---- opciones avanzadas (plegadas) ----
+        self.btn_adv = QPushButton("Opciones avanzadas ▸")
+        self.btn_adv.setCheckable(True)
+        self.btn_adv.setFlat(True)
+        self.btn_adv.toggled.connect(self._show_advanced)
+        lay.addWidget(self.btn_adv, 0, Qt.AlignmentFlag.AlignLeft)
+        self.adv = QWidget()
+        ag = QGridLayout(self.adv)
+        ag.setContentsMargins(0, 0, 0, 0)
+        ag.setColumnStretch(1, 1)
+        self.chk_allapis = QCheckBox("Ver cada tarjeta en todas sus vias de Windows (MME, DirectSound, WASAPI...)")
+        self.chk_allapis.toggled.connect(lambda _: self._fill_devices())
+        ag.addWidget(self.chk_allapis, 0, 0, 1, 2)
+        self.chk_excl = QCheckBox("WASAPI exclusivo (minimo retardo; la tarjeta queda solo para AITOMIX)")
+        self.chk_excl.setChecked(engine.wasapi_exclusive)
+        ag.addWidget(self.chk_excl, 1, 0, 1, 2)
         self.cmb_mic = QComboBox()
         self.cmb_mic.addItem("— por defecto —", None)
         try:
@@ -1019,25 +1072,20 @@ class SoundConfigDialog(QDialog):
         self.sld_mic = QSlider(Qt.Orientation.Horizontal)
         self.sld_mic.setRange(0, 200)
         self.sld_mic.setValue(int(engine.mic_gain * 100))
-        grid.addWidget(QLabel("Micrófono:"), 6, 0)
-        grid.addWidget(self.cmb_mic, 6, 1, 1, 2)
-        grid.addWidget(QLabel("Volumen micrófono:"), 7, 0)
-        grid.addWidget(self.sld_mic, 7, 1, 1, 2)
-        lay.addLayout(grid)
+        ag.addWidget(QLabel("Microfono:"), 2, 0)
+        ag.addWidget(self.cmb_mic, 2, 1)
+        ag.addWidget(QLabel("Volumen microfono:"), 3, 0)
+        ag.addWidget(self.sld_mic, 3, 1)
+        lay.addWidget(self.adv)
 
-        lat = engine.output_latency_ms
         self.lbl_status = QLabel()
         self.lbl_status.setWordWrap(True)
-        status = f"Latencia actual: {lat:.0f} ms · Cortes de audio desde el arranque: {engine.underflows}" if lat else ""
-        if engine.last_error:
-            status += f"\nÚltimo error: {engine.last_error}"
-        self.lbl_status.setText(status)
         lay.addWidget(self.lbl_status)
 
         btns = QHBoxLayout()
         btns.addStretch()
         b_apply = QPushButton("Aplicar")
-        b_ok = QPushButton(w("OK", "OK"))
+        b_ok = QPushButton(w("OK", "Aceptar"))
         b_cancel = QPushButton(w("Cancel", "Cancelar"))
         b_apply.clicked.connect(self._apply)
         b_ok.clicked.connect(lambda: self._apply() and self.accept())
@@ -1046,57 +1094,110 @@ class SoundConfigDialog(QDialog):
             btns.addWidget(b)
         lay.addLayout(btns)
 
-        self.card_group.idToggled.connect(lambda *_: self._sync())
-        self.out_group.idToggled.connect(lambda *_: self._sync())
+        current = f"{engine.card_mode}:{engine.out_mode}"
+        advanced_now = any(k == current and adv for k, _, _, adv in self.MODES)
+        self._fill_modes(advanced_now, current)
+        self._fill_devices()
+        self.cmb_mode.currentIndexChanged.connect(lambda _: self._sync())
+        self.cmb_dev.currentIndexChanged.connect(lambda _: self._sync())
+        self.cmb_dev2.currentIndexChanged.connect(lambda _: self._sync())
+        self.btn_adv.setChecked(advanced_now)
+        self.adv.setVisible(advanced_now)
+        self._u0 = engine.underflows
+        self._timer = QTimer(self)
+        self._timer.timeout.connect(self._update_status)
+        self._timer.start(500)
+        self._sync()
+        self._update_status()
+
+    # ---- rellenar desplegables ----
+    def _fill_modes(self, advanced: bool, keep: str | None = None):
+        keep = keep or self.cmb_mode.currentData()
+        self.cmb_mode.blockSignals(True)
+        self.cmb_mode.clear()
+        for key, label, _desc, adv in self.MODES:
+            if advanced or not adv or key == keep:
+                self.cmb_mode.addItem(label, key)
+        j = self.cmb_mode.findData(keep)
+        self.cmb_mode.setCurrentIndex(max(0, j))
+        self.cmb_mode.blockSignals(False)
+
+    def _fill_devices(self):
+        groups = group_output_devices(self._devs, self.chk_allapis.isChecked())
+        for cmb, cur in ((self.cmb_dev, self.engine.output_device), (self.cmb_dev2, self.engine.cue_device)):
+            prev = cmb.currentData()
+            want = prev[0] if prev else cur
+            cmb.blockSignals(True)
+            cmb.clear()
+            for idx, name, ch, members in groups:
+                cmb.addItem(name, (idx, ch, members))
+            self._select(cmb, want)
+            cmb.blockSignals(False)
         self._sync()
 
     @staticmethod
     def _select(cmb: QComboBox, dev_idx):
         for i in range(cmb.count()):
-            if cmb.itemData(i)[0] == dev_idx:
+            d = cmb.itemData(i)
+            if d and (d[0] == dev_idx or dev_idx in d[2]):
                 cmb.setCurrentIndex(i)
                 return
 
-    def _choice(self) -> tuple[str, str]:
-        return self.CARDS[self.card_group.checkedId()][0], self.OUTPUTS[self.out_group.checkedId()][0]
+    def _show_advanced(self, on: bool):
+        self.adv.setVisible(on)
+        self.btn_adv.setText("Opciones avanzadas ▾" if on else "Opciones avanzadas ▸")
+        self._fill_modes(on)
+        self._sync()
+        self.adjustSize()
 
-    _DESCRIPTIONS = {
-        ("1card", "master"): "Master en estéreo por la tarjeta.",
-        ("1card", "headphones"): "Una tarjeta partida en dos: Izquierdo = Master (mono), Derecho = PreEscucha (mono).",
-        ("1card", "mixer"): "Una tarjeta partida en dos: Izquierdo = Plato 1, Derecho = Plato 2 (mono, sin crossfader).",
-        ("4ch", "master"): "Master en estéreo por las salidas 1-2.",
-        ("4ch", "headphones"): "Salidas 1-2 = Master, salidas 3-4 = PreEscucha (ambas en estéreo).",
-        ("4ch", "mixer"): "Salidas 1-2 = Plato 1, salidas 3-4 = Plato 2 (estéreo, sin crossfader).",
-        ("2cards", "headphones"): "Tarjeta 1 = Master, Tarjeta 2 = PreEscucha.",
-        ("2cards", "mixer"): "Tarjeta 1 = Plato 1, Tarjeta 2 = Plato 2 (sin crossfader).",
-    }
+    def _choice(self) -> tuple[str, str]:
+        card, out = (self.cmb_mode.currentData() or "1card:master").split(":")
+        return card, out
 
     def _sync(self):
+        if not hasattr(self, "lbl_status"):
+            return
         card, out = self._choice()
-        valid = (card, out) in self.engine.VALID_CONFIGS
-        self.lbl_desc.setText(self._DESCRIPTIONS.get((card, out), "") if valid else
-                              "¡Configuración inválida! Con 2 tarjetas elija auriculares o mesa de mezclas.")
+        desc = next((d for k, _, d, _ in self.MODES if k == f"{card}:{out}"), "")
+        self.lbl_desc.setText(desc)
         two = card == "2cards"
-        self.lbl_dev2.setEnabled(two)
-        self.cmb_dev2.setEnabled(two)
-        self.btn_test_b.setEnabled(out != "master")
-        self.btn_test_b.setText("Probar" if two else "Probar salida 2")
-        cue = out == "headphones"
+        mixer = out == "mixer"
+        self.lbl_dev1.setText("Plato 1 en:" if mixer and two else ("Suena en:" if out == "master" else "Altavoces en:"
+                                                                     if not mixer else "Tarjeta:"))
+        self.lbl_dev2.setText("Plato 2 en:" if mixer else "Auriculares en:")
+        for wdg in (self.lbl_dev2, self.cmb_dev2):
+            wdg.setVisible(two)
+        self.btn_test_b.setVisible(out != "master")
+        self.btn_test_b.setText("Probar plato 2" if mixer and not two else
+                                ("Probar auriculares" if not two else "Probar"))
         for wdg in (self.lbl_cue_vol, self.sld_cue_vol, self.lbl_cue_mix, self.sld_cue_mix):
-            wdg.setEnabled(cue)
+            wdg.setVisible(out == "headphones")
+        names = [self.cmb_dev.currentText()] + ([self.cmb_dev2.currentText()] if two else [])
+        self.lbl_bt.setVisible(any(_BT_RE.search(n or "") for n in names))
+
+    def _update_status(self):
+        e = self.engine
+        lat = e.output_latency_ms
+        cuts = e.underflows - self._u0
+        txt = (f"Cortes de audio desde que abriste esta ventana: {cuts}"
+               + (f"   ·   Retardo real: {lat:.0f} ms" if lat else ""))
+        if e.last_error:
+            txt += f"\nUltimo error: {e.last_error}"
+        self.lbl_status.setText(txt)
+        self.lbl_status.setStyleSheet("color: #FF6070;" if cuts else "color: #7FD49A;")
 
     def _apply(self) -> bool:
         card, out = self._choice()
         if (card, out) not in self.engine.VALID_CONFIGS:
-            QMessageBox.warning(self, "AITOMIX", self.lbl_desc.text())
+            QMessageBox.warning(self, "AITOMIX", "Esa combinacion no es valida.")
             return False
-        dev, ch = self.cmb_dev.currentData() or (None, 2)
-        dev2 = (self.cmb_dev2.currentData() or (None, 2))[0] if card == "2cards" else None
+        dev, ch = (self.cmb_dev.currentData() or (None, 2, ()))[:2]
+        dev2 = (self.cmb_dev2.currentData() or (None, 2, ()))[0] if card == "2cards" else None
         if card == "4ch" and ch < 4:
             QMessageBox.warning(self, "AITOMIX", "La tarjeta elegida no tiene 4 salidas.")
             return False
         if card == "2cards" and dev2 == dev:
-            QMessageBox.warning(self, "AITOMIX", "Elija dos tarjetas de sonido distintas.")
+            QMessageBox.warning(self, "AITOMIX", "Elige dos tarjetas de sonido distintas.")
             return False
         e = self.engine
         e.block_frames = self.cmb_buf.currentData()
@@ -1108,11 +1209,11 @@ class SoundConfigDialog(QDialog):
             QMessageBox.warning(self, "AITOMIX", f"No se pudo abrir la tarjeta:\n{ex}")
             return False
         e.set_mic(device=self.cmb_mic.currentData(), gain=self.sld_mic.value() / 100.0)
-        lat = e.output_latency_ms
-        self.lbl_status.setText(f"Latencia actual: {lat:.0f} ms" + (f"\nAviso: {e.last_error}" if e.last_error else ""))
         if e.last_error:
             QMessageBox.warning(self, "AITOMIX", e.last_error)
         self._select(self.cmb_dev, e.output_device)
+        self._u0 = e.underflows          # el contador empieza de nuevo con la configuracion aplicada
+        self._update_status()
         return True
 
     def _test(self, route: str):

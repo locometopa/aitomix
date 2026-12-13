@@ -112,10 +112,24 @@ ok(w2.shortcuts.lookup(Qt.Key.Key_K, Qt.KeyboardModifier.AltModifier) is not Non
 # sound dialog
 from panels import SoundConfigDialog
 sd_ = SoundConfigDialog(w2.engine, w2.panels.ui_dir, w2.lang)
-sd_.card_group.button(2).setChecked(True); sd_.out_group.button(0).setChecked(True)
-ok("inválida" in sd_.lbl_desc.text() and not sd_.cmb_dev2.isEnabled() is False, "dialog flags 2 cards + speakers as invalid")
-sd_.card_group.button(0).setChecked(True); sd_.out_group.button(1).setChecked(True)
-ok("Izquierdo = Master" in sd_.lbl_desc.text() and sd_.sld_cue_vol.isEnabled(), "1 card + headphones description + cue controls")
+modes = [sd_.cmb_mode.itemData(i) for i in range(sd_.cmb_mode.count())]
+ok("2cards:master" not in modes and all(tuple(m.split(":")) in w2.engine.VALID_CONFIGS for m in modes),
+   "sound dialog only offers valid setups")
+ok(sd_.cmb_mode.findData("1card:mixer") < 0, "unusual setups are hidden until 'Opciones avanzadas'")
+sd_.btn_adv.setChecked(True)
+sd_.cmb_mode.setCurrentIndex(sd_.cmb_mode.findData("1card:headphones"))
+ok("Izquierdo = Master" in sd_.lbl_desc.text() and not sd_.sld_cue_vol.isHidden() and sd_.cmb_dev2.isHidden(),
+   "1 card + headphones: description and headphone controls, no second card")
+from panels import group_output_devices
+_devs = [(0, "Asignador de sonido Microsoft - Output (MME)", 2), (1, "Auriculares (2- BT4877) (MME)", 2),
+         (2, "1 - BenQ XR3501 (AMD High Defin (MME)", 2), (5, "Auriculares (2- BT4877) (Windows DirectSound)", 2),
+         (6, "1 - BenQ XR3501 (AMD High Definition Audio Device) (Windows DirectSound)", 2),
+         (8, "1 - BenQ XR3501 (AMD High Definition Audio Device) (Windows WASAPI)", 2),
+         (9, "Auriculares (2- BT4877) (Windows WASAPI)", 2)]
+_g = group_output_devices(_devs)
+ok([x[0] for x in _g] == [9, 8] and _g[1][1].endswith("Audio Device)"),
+   f"each card listed once, best Windows way (WASAPI), aliases dropped: {[x[1] for x in _g]}")
+ok(len(group_output_devices(_devs, all_apis=True)) == len(_devs), "advanced: every Windows way can still be listed")
 sd_.cmb_buf.setCurrentIndex(sd_.cmb_buf.findData(1024))
 ok(sd_._apply() and w2.engine.block_frames == 1024 and w2.engine.out_mode == "headphones", f"apply reopens card ({w2.engine.output_latency_ms:.0f} ms)")
 w2.panels.opt_security = "None"; w2.close()

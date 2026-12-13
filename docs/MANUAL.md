@@ -48,8 +48,8 @@ Al final está la lista de **novedades por versión**.
 - **Ajuste fino con las flechas ← →**: la onda se mueve hacia donde apunta la flecha. Sonando,
   acelera o frena un 2 % mientras se mantiene; parado, 10 ms por pulsación.
 - **Auriculares (pre-escucha)**: botón de auriculares del plato; el volumen y la mezcla de
-  auriculares están en la skin y en *Configuración del Sonido...* se elige la salida
-  (solo altavoces, altavoces + auriculares, o mesa de mezclas externa).
+  auriculares están en la skin y en *Configuración del Sonido...* se elige cómo lo usas
+  (solo altavoces, o altavoces + auriculares; la mesa de mezclas externa está en *Opciones avanzadas*).
 
 ## 2. Las ondas
 
@@ -241,7 +241,7 @@ Puedes tener la misma canción en los dos platos: cada plato guarda solo lo que 
   emite en MP3 a 128 / 192 / 320 kbps.
 - **Micrófono (talkover)**: Opciones → *Micrófono* lo enciende: *Talkover* baja la música sola
   mientras hablas y la vuelve a subir al callar; *Mezcla* suma tu voz sin bajar la música.
-  La tarjeta del micrófono y su volumen se eligen en *Configuración del Sonido...*. La tecla **G**
+  La tarjeta del micrófono y su volumen se eligen en *Configuración del Sonido...* → *Opciones avanzadas*. La tecla **G**
   lo enciende y apaga al momento. La voz se graba y se emite igual que la música.
 
 ## 15. Visuales a pantalla completa
@@ -382,6 +382,11 @@ partir grabación, paneles y más.
 ## 22. Novedades por versión
 
 ### 1.0.28
+- **Ventana de sonido nueva, más clara**: cada tarjeta aparece una sola vez con su nombre (el programa
+  elige por dentro la mejor vía de Windows), un desplegable *Cómo lo usas* sustituye a los seis dibujos,
+  el *Retardo del sonido* tiene nombres claros (si oyes cortes, sube un escalón) y un contador en vivo
+  muestra los cortes de audio. Avisa si eliges unos auriculares Bluetooth, que añaden retardo y pueden
+  cortar. Lo menos habitual (mesa de mezclas externa, WASAPI exclusivo, micrófono) está en *Opciones avanzadas*.
 - **Icono nuevo del programa**: la "A" con órbitas de átomo en amarillo vivo, más limpia y reconocible.
 - **Nueva skin «Blanco»**: el mismo diseño del skin clásico pero en claro (plata/blanco), con el texto de las listas en oscuro para que se lea bien. Está en Opciones → Cambiar Skin.
 

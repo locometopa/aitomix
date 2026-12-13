@@ -1421,6 +1421,9 @@ class AudioEngine(QObject):
 
     def __init__(self):
         super().__init__()
+        # Python reparte la CPU entre hilos cada 5 ms; el audio necesita su turno cada ~11 ms y,
+        # si la interfaz lo retiene, se oye un corte. Cada 1 ms el hilo de audio entra antes.
+        sys.setswitchinterval(0.001)
         if lfilter is None:   # calienta scipy en segundo plano (no en el hilo de audio)
             threading.Thread(target=preload_scipy, name="preload-scipy", daemon=True).start()
         self.decks = {1: Deck(1), 2: Deck(2)}
